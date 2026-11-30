@@ -727,7 +727,10 @@ class _ListSettingsSheetState extends State<_ListSettingsSheet> {
                   },
                   items:
                       Translation.values
-                          .map((t) => DropdownMenuItem(value: t, child: Text(t.name)))
+                          .map(
+                            (t) =>
+                                DropdownMenuItem(value: t, child: Text(t.name)),
+                          )
                           .toList(),
                 ),
               ],

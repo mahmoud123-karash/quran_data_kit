@@ -137,8 +137,7 @@ ParsedAyahData parseAyah(Ayah ayah, {int startingWordIndex = 0}) {
       ParsedWordData(
         text: cleanQcf[qcfCharIndex],
         isSpace:
-            cleanQcf[qcfCharIndex] == ' ' ||
-            cleanQcf[qcfCharIndex] == '\u200B',
+            cleanQcf[qcfCharIndex] == ' ' || cleanQcf[qcfCharIndex] == '\u200B',
         isSymbol: true,
       ),
     );

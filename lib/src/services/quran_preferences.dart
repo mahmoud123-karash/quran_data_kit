@@ -100,11 +100,10 @@ class QuranPreferences {
       setInt(keyLastPage, value.clamp(1, 604));
 
   /// The Quran verse font size in Ayah List Mode. Defaults to `24.0`.
-  double get listFontSize =>
-      getDouble(
-        keyListFontSize,
-        defaultValue: defaultListFontSize,
-      ).clamp(minListFontSize, maxListFontSize);
+  double get listFontSize => getDouble(
+    keyListFontSize,
+    defaultValue: defaultListFontSize,
+  ).clamp(minListFontSize, maxListFontSize);
 
   /// Updates and persists the verse font size for Ayah List Mode.
   Future<void> setListFontSize(double value) =>

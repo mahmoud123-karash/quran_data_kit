@@ -1,3 +1,15 @@
+## 1.1.0
+
+- **Ayah List Mode (`isListMode`)**:
+  - Added distraction-free, page-by-page Ayah List Mode (`QuranListPageWidget`, `AyahListItemWidget`, and `QuranPageView.isListMode`) with subtle dividers, adjustable verse `fontSize`, optional Ayah header/footer/translation toggles, automatic `jumpToAyah` / `scrollToAyah` positioning, and Mushaf-matched bookmark highlights.
+  - Unified page-font loading (`LoadingPageWidget` / `loadingBuilder`) and error/retry (`ErrorLoadPageWidget` / `errorBuilder`) handling across both Mushaf and List modes.
+- **Persistent Reader Preferences (`QuranPreferences`)**:
+  - Added `QuranPreferences` to persist `isListMode`, `isTajweed`, `lastPage`, `listFontSize`, `showAyahHeader`, `showAyahFooter`, `showTranslation`, selected translation, and bookmarked Ayahs.
+- **Metadata & Vocalized Arabic Helpers**:
+  - Added `getSurahAyahs`, `getSurahTransliteratedName`, `getHizbNumber`, `sajdahLabel`, and `enableTashkeel` support for vocalized Arabic Surah, Juz, Hizb, and revelation-place labels.
+- **Hit-Testing Fix**:
+  - Fixed `onLongPress` hit-testing across inter-line padding, outer margins, and multi-ayah lines in both Mushaf and List modes.
+
 ## 1.0.2
 
 - **Custom Page Footer Builder**:

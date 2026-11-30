@@ -364,7 +364,7 @@ class QuranListPageWidgetState extends State<QuranListPageWidget>
     if (targetCtx != null && targetCtx.mounted) {
       Scrollable.ensureVisible(
         targetCtx,
-        alignment: 0.02,
+        alignment: 0.0,
         duration: animate ? const Duration(milliseconds: 250) : Duration.zero,
         curve: Curves.easeOutCubic,
       );
@@ -440,6 +440,17 @@ class QuranListPageWidgetState extends State<QuranListPageWidget>
             ? const BouncingScrollPhysics()
             : const ClampingScrollPhysics());
 
+    final int targetIdx =
+        widget.targetAyahNumber == null
+            ? -1
+            : ayahs.indexWhere(
+              (a) =>
+                  a.ayahNumber == widget.targetAyahNumber &&
+                  (widget.targetSurahNumber == null ||
+                      a.surahNumber == widget.targetSurahNumber),
+            );
+    final bool addTrailingScrollSpace = targetIdx > 0;
+
     return RepaintBoundary(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -456,18 +467,26 @@ class QuranListPageWidgetState extends State<QuranListPageWidget>
                   }
                   return false;
                 },
-                child: ListView.builder(
-                  key: _scrollViewKey,
-                  controller: _scrollController,
-                  physics: physics,
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  itemCount: ayahs.length,
-                  itemBuilder: (context, index) {
-                    return _buildListItem(
-                      context,
-                      ayahs,
-                      index,
-                      effectiveDividerColor,
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    return ListView.builder(
+                      key: _scrollViewKey,
+                      controller: _scrollController,
+                      physics: physics,
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      itemCount:
+                          ayahs.length + (addTrailingScrollSpace ? 1 : 0),
+                      itemBuilder: (context, index) {
+                        if (index == ayahs.length) {
+                          return SizedBox(height: constraints.maxHeight);
+                        }
+                        return _buildListItem(
+                          context,
+                          ayahs,
+                          index,
+                          effectiveDividerColor,
+                        );
+                      },
                     );
                   },
                 ),

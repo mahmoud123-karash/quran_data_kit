@@ -33,7 +33,8 @@ void main() {
       expect(getSurahNameFrench(1), "L'ouverture");
       expect(getSurahNameRussian(1), 'Открывающая Коран');
       expect(getPlaceOfRevelation(1), 'Makkah');
-      expect(getPlaceOfRevelationArabic(1), 'مَكِّيَّةٌ');
+      expect(getPlaceOfRevelationArabic(1), 'مكية');
+      expect(getPlaceOfRevelationArabic(1, enableTashkeel: true), 'مَكِّيَّةٌ');
       expect(getVerseCount(1), 7);
       expect(getSurahPages(1), [1]);
     });
@@ -42,7 +43,11 @@ void main() {
       expect(getSurahTransliteratedName(2), 'Al Baqarah');
       expect(getSurahNameArabic(2), 'البقرة');
       expect(getPlaceOfRevelation(2), 'Madinah');
-      expect(getPlaceOfRevelationArabic(2), 'مَدَنِيَّةٌ');
+      expect(getPlaceOfRevelationArabic(2), 'مدنية');
+      expect(
+        getPlaceOfRevelationArabic(2, enableTashkeel: true),
+        'مَدَنِيَّةٌ',
+      );
       expect(getVerseCount(2), 286);
       expect(getSurahPages(2).first, 2);
     });
@@ -1020,17 +1025,12 @@ void main() {
                 page: page3,
                 pageIndex: 3,
                 isDark: false,
-                lineOffsets: QuranRepository.instance.wordOffsets[2] ?? const {},
+                lineOffsets:
+                    QuranRepository.instance.wordOffsets[2] ?? const {},
                 forceFitConstraints: false,
                 wordHighlightIndex: WordHighlightIndex.empty,
                 bookmarkIndex: BookmarkIndex.empty,
-                onLongPress: (
-                  surah,
-                  ayah,
-                  details, {
-                  ayahBottomY,
-                  ayahTopY,
-                }) {
+                onLongPress: (surah, ayah, details, {ayahBottomY, ayahTopY}) {
                   pressedSurah = surah;
                   pressedAyah = ayah;
                   capturedTopY = ayahTopY;
@@ -1074,17 +1074,12 @@ void main() {
                 page: page3,
                 pageIndex: 3,
                 isDark: false,
-                lineOffsets: QuranRepository.instance.wordOffsets[2] ?? const {},
+                lineOffsets:
+                    QuranRepository.instance.wordOffsets[2] ?? const {},
                 forceFitConstraints: false,
                 wordHighlightIndex: WordHighlightIndex.empty,
                 bookmarkIndex: BookmarkIndex.empty,
-                onLongPress: (
-                  surah,
-                  ayah,
-                  details, {
-                  ayahBottomY,
-                  ayahTopY,
-                }) {
+                onLongPress: (surah, ayah, details, {ayahBottomY, ayahTopY}) {
                   pressedSurah = surah;
                   pressedAyah = ayah;
                 },
@@ -1130,13 +1125,7 @@ void main() {
                 forceFitConstraints: false,
                 wordHighlightIndex: WordHighlightIndex.empty,
                 bookmarkIndex: BookmarkIndex.empty,
-                onLongPress: (
-                  surah,
-                  ayah,
-                  details, {
-                  ayahBottomY,
-                  ayahTopY,
-                }) {
+                onLongPress: (surah, ayah, details, {ayahBottomY, ayahTopY}) {
                   pressedSurah = surah;
                   pressedAyah = ayah;
                 },
@@ -1257,6 +1246,7 @@ void main() {
               body: QuranPageView(
                 pageController: controller,
                 isDarkMode: false,
+                enableTwoPageLayout: true,
               ),
             ),
           ),
@@ -1265,10 +1255,7 @@ void main() {
 
         // Only single-page PageView is mounted (no offstage two-page PageView)
         expect(find.byType(PageView), findsOneWidget);
-        expect(
-          find.byKey(const ValueKey('single_page_view')),
-          findsOneWidget,
-        );
+        expect(find.byKey(const ValueKey('single_page_view')), findsOneWidget);
         expect(find.byKey(const ValueKey('two_page_view')), findsNothing);
 
         // Swipe cleanly to next page and verify controller advances
@@ -1284,6 +1271,7 @@ void main() {
               body: QuranPageView(
                 pageController: controller,
                 isDarkMode: false,
+                enableTwoPageLayout: true,
               ),
             ),
           ),
@@ -1303,6 +1291,7 @@ void main() {
               body: QuranPageView(
                 pageController: controller,
                 isDarkMode: false,
+                enableTwoPageLayout: true,
               ),
             ),
           ),
@@ -1366,6 +1355,72 @@ void main() {
         final lineState = tester.state<QuranLineState>(find.byType(QuranLine));
         expect(lineState.widget.onWordTap, isNotNull);
         expect(tapVersion, 'v1');
+      },
+    );
+
+    testWidgets(
+      'QuranPageView navigates to optional targetAyah in List Mode and positions it first at the top of the page',
+      (tester) async {
+        QuranRepository.instance.initSync(604);
+        QdkFontLoader.debugMarkPagesLoaded([1, 41, 42, 603, 604]);
+        addTearDown(QdkFontLoader.debugReset);
+
+        tester.view.physicalSize = const Size(420, 600);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final controller = PageController(initialPage: 0);
+        final lastAyahOnPage604 = getAyah(114, 6);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: QuranPageView(
+                pageController: controller,
+                isDarkMode: false,
+                isListMode: true,
+                targetAyah: lastAyahOnPage604,
+              ),
+            ),
+          ),
+        );
+        for (int i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+
+        expect(controller.page?.round(), 603); // Page 604
+        final listRect604 = tester.getRect(find.byType(ListView));
+        final itemRect114 = tester.getRect(
+          find.byKey(const ValueKey('list_ayah_114_6')),
+        );
+        expect(itemRect114.top, lessThanOrEqualTo(listRect604.top + 8.0));
+
+        // Update targetAyah to 2:255 (Page 42) -> navigates and positions 2:255 at top
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: QuranPageView(
+                pageController: controller,
+                isDarkMode: false,
+                isListMode: true,
+                targetAyah: getAyah(2, 255),
+              ),
+            ),
+          ),
+        );
+        for (int i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+
+        expect(controller.page?.round(), 41); // Page 42
+        final listRect42 = tester.getRect(find.byType(ListView));
+        final itemRect255 = tester.getRect(
+          find.byKey(const ValueKey('list_ayah_2_255')),
+        );
+        expect(itemRect255.top, lessThanOrEqualTo(listRect42.top + 8.0));
       },
     );
   });

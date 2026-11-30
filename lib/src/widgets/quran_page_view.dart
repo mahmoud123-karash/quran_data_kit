@@ -159,6 +159,10 @@ class QuranPageView extends StatefulWidget {
   /// Defaults to [Translation.enSaheeh].
   final Translation translation;
 
+  /// Optional target [Ayah] to navigate to and display as the first verse on
+  /// its page when [isListMode] is enabled.
+  final Ayah? targetAyah;
+
   /// Optional target Surah number used alongside [targetAyahNumber] to
   /// automatically scroll to a specific Ayah in List Mode.
   final int? targetSurahNumber;
@@ -228,6 +232,7 @@ class QuranPageView extends StatefulWidget {
     this.showAyahFooter = false,
     this.showTranslation = false,
     this.translation = Translation.enSaheeh,
+    this.targetAyah,
     this.targetSurahNumber,
     this.targetAyahNumber,
     this.playingSurahNumber,
@@ -265,13 +270,41 @@ class QuranPageViewState extends State<QuranPageView> {
   int? _imperativeTargetSurah;
   int? _imperativeTargetAyah;
 
+  ({int surah, int ayah})? _resolveTargetAyah({
+    Ayah? targetAyah,
+    int? targetSurahNumber,
+    int? targetAyahNumber,
+  }) {
+    if (targetAyah != null) {
+      return (surah: targetAyah.surahNumber, ayah: targetAyah.ayahNumber);
+    }
+    if (targetAyahNumber != null && targetSurahNumber != null) {
+      return (surah: targetSurahNumber, ayah: targetAyahNumber);
+    }
+    return null;
+  }
+
   @override
   void initState() {
     super.initState();
 
     _dataReady = QuranRepository.instance.isReady;
 
-    final int initialPage = widget.pageController.initialPage;
+    final target =
+        widget.isListMode
+            ? _resolveTargetAyah(
+              targetAyah: widget.targetAyah,
+              targetSurahNumber: widget.targetSurahNumber,
+              targetAyahNumber: widget.targetAyahNumber,
+            )
+            : null;
+    final int initialPage =
+        target != null
+            ? (getPageNumber(target.surah, target.ayah) - 1).clamp(
+              0,
+              widget.quranPagesCount - 1,
+            )
+            : widget.pageController.initialPage;
     _lastPreloadPageIndex = initialPage;
     _twoPageController = PageController(initialPage: initialPage ~/ 2);
 
@@ -283,13 +316,32 @@ class QuranPageViewState extends State<QuranPageView> {
 
     if (_dataReady) {
       _preloadFonts(initialPage);
+      if (target != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _navigateToTarget(target.surah, target.ayah);
+        });
+      }
     } else {
       QuranRepository.instance.ensureLoaded(widget.quranPagesCount).then((_) {
         if (!mounted) return;
         setState(() => _dataReady = true);
         _preloadFonts(initialPage);
+        if (target != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _navigateToTarget(target.surah, target.ayah);
+          });
+        }
       });
     }
+  }
+
+  void _navigateToTarget(int surahNumber, int ayahNumber) {
+    final int targetPage = getPageNumber(
+      surahNumber,
+      ayahNumber,
+    ).clamp(1, widget.quranPagesCount);
+    _jumpControllersToPage(targetPage - 1);
+    _scrollMountedListPagesToAyah(targetPage, surahNumber, ayahNumber);
   }
 
   @override
@@ -364,10 +416,31 @@ class QuranPageViewState extends State<QuranPageView> {
       widget.pageController.addListener(_syncExternalToInternal);
     }
 
-    if (oldWidget.targetSurahNumber != widget.targetSurahNumber ||
-        oldWidget.targetAyahNumber != widget.targetAyahNumber) {
+    final oldTarget = _resolveTargetAyah(
+      targetAyah: oldWidget.targetAyah,
+      targetSurahNumber: oldWidget.targetSurahNumber,
+      targetAyahNumber: oldWidget.targetAyahNumber,
+    );
+    final newTarget = _resolveTargetAyah(
+      targetAyah: widget.targetAyah,
+      targetSurahNumber: widget.targetSurahNumber,
+      targetAyahNumber: widget.targetAyahNumber,
+    );
+    final bool targetChanged = oldTarget != newTarget;
+    final bool listModeActivatedWithTarget =
+        !oldWidget.isListMode && widget.isListMode && newTarget != null;
+
+    if (targetChanged) {
       _imperativeTargetSurah = null;
       _imperativeTargetAyah = null;
+    }
+
+    if (widget.isListMode &&
+        newTarget != null &&
+        (targetChanged || listModeActivatedWithTarget)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _navigateToTarget(newTarget.surah, newTarget.ayah);
+      });
     }
 
     if (oldWidget.enableTwoPageLayout != widget.enableTwoPageLayout) {
@@ -747,6 +820,11 @@ class QuranPageViewState extends State<QuranPageView> {
       '${keyPrefix}_$pageNum',
       () => GlobalKey<QuranListPageWidgetState>(),
     );
+    final effectiveTarget = _resolveTargetAyah(
+      targetAyah: widget.targetAyah,
+      targetSurahNumber: widget.targetSurahNumber,
+      targetAyahNumber: widget.targetAyahNumber,
+    );
 
     return QuranListPageWidget(
       key: listKey,
@@ -759,8 +837,14 @@ class QuranPageViewState extends State<QuranPageView> {
       showAyahFooter: widget.showAyahFooter,
       showTranslation: widget.showTranslation,
       translation: widget.translation,
-      targetSurahNumber: _imperativeTargetSurah ?? widget.targetSurahNumber,
-      targetAyahNumber: _imperativeTargetAyah ?? widget.targetAyahNumber,
+      targetSurahNumber:
+          _imperativeTargetSurah ??
+          effectiveTarget?.surah ??
+          widget.targetSurahNumber,
+      targetAyahNumber:
+          _imperativeTargetAyah ??
+          effectiveTarget?.ayah ??
+          widget.targetAyahNumber,
       playingSurahNumber: widget.playingSurahNumber,
       playingAyahNumber: widget.playingAyahNumber,
       onAyahVisible: widget.onAyahVisible,

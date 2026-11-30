@@ -12,9 +12,9 @@ A modern, comprehensive, and high-performance Flutter/Dart package for Holy Qura
 
 ## 📱 Screenshots
 
-|                                                                     Standard (Light)                                                                     |                                                                    Standard (Dark)                                                                     |                                                                    Tajweed (Light)                                                                     |                                                                    Tajweed (Dark)                                                                    |
-| :------------------------------------------------------------------------------------------------------------------------------------------------------: | :----------------------------------------------------------------------------------------------------------------------------------------------------: | :----------------------------------------------------------------------------------------------------------------------------------------------------: | :--------------------------------------------------------------------------------------------------------------------------------------------------: |
-| <img src="https://raw.githubusercontent.com/mahmoud123-karash/quran_data_kit/main/screenshots/standard_light.jpeg" width="220" alt="Standard (Light)" /> | <img src="https://raw.githubusercontent.com/mahmoud123-karash/quran_data_kit/main/screenshots/standard_dark.jpeg" width="220" alt="Standard (Dark)" /> | <img src="https://raw.githubusercontent.com/mahmoud123-karash/quran_data_kit/main/screenshots/tajweed_light.jpeg" width="220" alt="Tajweed (Light)" /> | <img src="https://raw.githubusercontent.com/mahmoud123-karash/quran_data_kit/main/screenshots/tajweed_dark.jpeg" width="220" alt="Tajweed (Dark)" /> |
+|                                                                     Standard (Light)                                                                     |                                                                    Standard (Dark)                                                                     |                                                                    Tajweed (Light)                                                                     |                                                                    Tajweed (Dark)                                                                    |                                                                   List Mode (Light)                                                                   |                                                                  List Mode (Dark)                                                                   |
+| :------------------------------------------------------------------------------------------------------------------------------------------------------: | :----------------------------------------------------------------------------------------------------------------------------------------------------: | :----------------------------------------------------------------------------------------------------------------------------------------------------: | :--------------------------------------------------------------------------------------------------------------------------------------------------: | :---------------------------------------------------------------------------------------------------------------------------------------------------: | :-------------------------------------------------------------------------------------------------------------------------------------------------: |
+| <img src="https://raw.githubusercontent.com/mahmoud123-karash/quran_data_kit/main/screenshots/standard_light.jpeg" width="180" alt="Standard (Light)" /> | <img src="https://raw.githubusercontent.com/mahmoud123-karash/quran_data_kit/main/screenshots/standard_dark.jpeg" width="180" alt="Standard (Dark)" /> | <img src="https://raw.githubusercontent.com/mahmoud123-karash/quran_data_kit/main/screenshots/tajweed_light.jpeg" width="180" alt="Tajweed (Light)" /> | <img src="https://raw.githubusercontent.com/mahmoud123-karash/quran_data_kit/main/screenshots/tajweed_dark.jpeg" width="180" alt="Tajweed (Dark)" /> | <img src="https://raw.githubusercontent.com/mahmoud123-karash/quran_data_kit/main/screenshots/list_light.jpeg" width="180" alt="List Mode (Light)" /> | <img src="https://raw.githubusercontent.com/mahmoud123-karash/quran_data_kit/main/screenshots/list_dark.jpeg" width="180" alt="List Mode (Dark)" /> |
 
 ---
 
@@ -24,6 +24,7 @@ A modern, comprehensive, and high-performance Flutter/Dart package for Holy Qura
 - 🎨 **QCF Tajweed Rendering Engine**:
   - `QuranPageView`: Authentic page-by-page Mushaf reader with smooth horizontal scrolling, responsive two-page layout on tablets, and lazy font caching.
   - `QuranSinglePageWidget`: Render any individual Mushaf page with headers, Basmallah, and QCF line layouts.
+  - **Ayah List Mode (`isListMode`)**: Distraction-free, vertically scrollable plain-text verse view (`QuranListPageWidget`, `AyahListItemWidget`) with adjustable font size, optional Ayah header/footer/translation, and smooth Ayah jumping (`jumpToAyah`).
   - Dark mode and light mode Tajweed coloring.
   - Interactive Ayah and word highlighting (for audio sync, bookmarks, or memorization).
 - 🔤 **Smart Font Management (`QdkFontLoader`)**:
@@ -44,7 +45,7 @@ Add `quran_data_kit` to your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  quran_data_kit: ^1.0.2
+  quran_data_kit: ^1.1.0
 ```
 
 Then run:
@@ -81,6 +82,7 @@ class _MushafScreenState extends State<MushafScreen> {
           pageController: _controller,
           isTajweed: true,
           isDarkMode: Theme.of(context).brightness == Brightness.dark,
+          isListMode: false,
           onPageChanged: (pageIndex) {
             debugPrint('Current page: $pageIndex');
           },

@@ -751,10 +751,7 @@ _PreparedFontVariants _buildFontVariants(
   );
   noTajweedDark = _recolorCpalMedallionBytes(noTajweedDark, darkArgb);
 
-  final red = _recolorCpalAllBytes(
-    Uint8List.fromList(fontBytes),
-    0xFFFF0000,
-  );
+  final red = _recolorCpalAllBytes(Uint8List.fromList(fontBytes), 0xFFFF0000);
 
   return _PreparedFontVariants(
     lightTajweed: TransferableTypedData.fromList([lightTajweed]),
@@ -766,7 +763,14 @@ _PreparedFontVariants _buildFontVariants(
   );
 }
 
-({int offset, int length, int numPalettes, int numEntries, int numRecords, int recordsOffset})?
+({
+  int offset,
+  int length,
+  int numPalettes,
+  int numEntries,
+  int numRecords,
+  int recordsOffset,
+})?
 _readCpalHeader(Uint8List fontBytes) {
   if (fontBytes.length < 12) return null;
 
@@ -854,7 +858,11 @@ Uint8List _recolorCpalMedallionBytes(Uint8List fontBytes, int argb) {
     final baseIdx = p * info.numEntries;
     _writeCpalBgra(fontBytes, info.recordsOffset + (baseIdx + 10) * 4, argb);
     _writeCpalBgra(fontBytes, info.recordsOffset + (baseIdx + 11) * 4, argb);
-    _writeCpalBgra(fontBytes, info.recordsOffset + (baseIdx + 12) * 4, 0x00000000);
+    _writeCpalBgra(
+      fontBytes,
+      info.recordsOffset + (baseIdx + 12) * 4,
+      0x00000000,
+    );
     _writeCpalBgra(fontBytes, info.recordsOffset + (baseIdx + 13) * 4, argb);
   }
 
