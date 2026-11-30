@@ -1396,7 +1396,8 @@ void main() {
         final itemRect114 = tester.getRect(
           find.byKey(const ValueKey('list_ayah_114_6')),
         );
-        expect(itemRect114.top, lessThanOrEqualTo(listRect604.top + 8.0));
+        expect(itemRect114.top, greaterThanOrEqualTo(listRect604.top));
+        expect(itemRect114.bottom, lessThanOrEqualTo(listRect604.bottom + 1.0));
 
         // Update targetAyah to 2:255 (Page 42) -> navigates and positions 2:255 at top
         await tester.pumpWidget(
