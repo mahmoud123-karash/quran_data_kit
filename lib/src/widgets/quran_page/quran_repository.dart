@@ -44,6 +44,15 @@ class QuranRepository {
     _wordOffsets = result.offsets;
   }
 
+  /// Initializes the repository synchronously on the current isolate.
+  /// Primarily intended for testing or environments where background isolates are limited.
+  @visibleForTesting
+  void initSync(int quranPagesCount) {
+    final result = _loadAndComputeOffsets(quranPagesCount);
+    _pages = result.pages;
+    _wordOffsets = result.offsets;
+  }
+
   /// Clears the repository state for tests and explicit reinitialization.
   @visibleForTesting
   void debugReset() {

@@ -1,8 +1,8 @@
-import 'dart:async';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:quran_data_kit/quran_data_kit.dart';
 
+import 'quran_page/ayah_span_builder.dart';
 import 'quran_page/highlight_index.dart';
 import 'quran_page/parsed_quran_data.dart';
 
@@ -83,13 +83,15 @@ class QuranLine extends StatefulWidget {
       EdgeInsets.symmetric(horizontal: 2.0);
 
   @override
-  State<QuranLine> createState() => _QuranLineState();
+  State<QuranLine> createState() => QuranLineState();
 }
 
-class _QuranLineState extends State<QuranLine> {
+/// State for [QuranLine], exposing [resolveAyahAtGlobalPosition] so enclosing
+/// line-slot containers can map padding/inter-line long presses to an Ayah.
+class QuranLineState extends State<QuranLine> {
   List<List<TapGestureRecognizer?>> _recognizers = [];
-  bool _recognizersReady = false;
-  Timer? _debounceTimer;
+  List<GlobalKey> _ayahSegmentKeys = [];
+  Widget? _cachedBuild;
 
   late TextStyle _mainTextStyle;
   late TextStyle _numberTextStyle;
@@ -98,80 +100,79 @@ class _QuranLineState extends State<QuranLine> {
   @override
   void initState() {
     super.initState();
-    _buildRecognizersAsync();
+    _syncSegmentKeys();
+    _syncRecognizers();
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     _buildStyles();
+    _cachedBuild = null;
   }
 
   @override
   void didUpdateWidget(covariant QuranLine oldWidget) {
     super.didUpdateWidget(oldWidget);
 
-    if (oldWidget.parsedAyahs != widget.parsedAyahs ||
-        oldWidget.onWordTap != widget.onWordTap) {
-      _buildRecognizersAsync();
+    final bool wordTapToggled =
+        (oldWidget.onWordTap == null) != (widget.onWordTap == null);
+    final bool longPressToggled =
+        (oldWidget.onLongPress == null) != (widget.onLongPress == null);
+
+    if (oldWidget.parsedAyahs != widget.parsedAyahs) {
+      _syncSegmentKeys();
     }
-    if (oldWidget.isDark != widget.isDark ||
+    if (oldWidget.parsedAyahs != widget.parsedAyahs || wordTapToggled) {
+      _syncRecognizers();
+    }
+
+    final bool styleChanged =
+        oldWidget.pageNumber != widget.pageNumber ||
+        oldWidget.isDark != widget.isDark ||
         oldWidget.isTajweed != widget.isTajweed ||
-        oldWidget.ayahStyle != widget.ayahStyle ||
+        oldWidget.ayahStyle != widget.ayahStyle;
+
+    if (styleChanged) {
+      _buildStyles();
+    }
+
+    if (styleChanged ||
+        oldWidget.parsedAyahs != widget.parsedAyahs ||
+        oldWidget.wordHighlightIndex != widget.wordHighlightIndex ||
+        oldWidget.bookmarkIndex != widget.bookmarkIndex ||
+        oldWidget.boxFit != widget.boxFit ||
         oldWidget.ayahNumberBuilder != widget.ayahNumberBuilder ||
         oldWidget.ayahSymbolColor != widget.ayahSymbolColor ||
         oldWidget.ayahSymbolLightColor != widget.ayahSymbolLightColor ||
         oldWidget.ayahSymbolDarkColor != widget.ayahSymbolDarkColor ||
         oldWidget.ayahSymbolVerticalOffset != widget.ayahSymbolVerticalOffset ||
-        oldWidget.ayahSymbolPadding != widget.ayahSymbolPadding) {
-      _buildStyles();
+        oldWidget.ayahSymbolPadding != widget.ayahSymbolPadding ||
+        wordTapToggled ||
+        longPressToggled) {
+      _cachedBuild = null;
     }
   }
 
-  void _buildRecognizersAsync() {
+  void _forwardWordTap(int surah, int verse, int wordIndex, String word) {
+    widget.onWordTap?.call(surah, verse, wordIndex, word);
+  }
+
+  void _syncRecognizers() {
+    _disposeRecognizers();
     if (widget.onWordTap == null) {
-      _recognizersReady = false;
       return;
     }
 
-    _recognizersReady = false;
-    _disposeRecognizers();
-
-    _debounceTimer?.cancel();
-    _debounceTimer = Timer(const Duration(milliseconds: 150), () {
-      if (!mounted) return;
-
-      _recognizers =
-          widget.parsedAyahs.map((ayahData) {
-            return ayahData.words.map<TapGestureRecognizer?>((wordData) {
-              if (wordData.isSpace ||
-                  wordData.isSymbol ||
-                  wordData.wordIndex == null ||
-                  wordData.logicalWord == null) {
-                return null;
-              }
-              final surah = ayahData.surahNumber;
-              final ayah = ayahData.ayahNumber;
-              final wordIndex = wordData.wordIndex!;
-              final logicalWord = wordData.logicalWord!;
-
-              return TapGestureRecognizer()
-                ..onTap =
-                    () => widget.onWordTap?.call(
-                      surah,
-                      ayah,
-                      wordIndex,
-                      logicalWord,
-                    );
-            }).toList();
-          }).toList();
-
-      if (mounted) {
-        setState(() {
-          _recognizersReady = true;
-        });
-      }
-    });
+    _recognizers =
+        widget.parsedAyahs
+            .map(
+              (ayahData) => buildAyahWordRecognizers(
+                parsedAyah: ayahData,
+                onWordTap: _forwardWordTap,
+              ),
+            )
+            .toList();
   }
 
   void _disposeRecognizers() {
@@ -210,74 +211,110 @@ class _QuranLineState extends State<QuranLine> {
 
   @override
   void dispose() {
-    _debounceTimer?.cancel();
     _disposeRecognizers();
     super.dispose();
   }
 
-  InlineSpan _buildAyahSymbol(BuildContext context, ParsedAyahData ayahData) {
-    final EdgeInsetsGeometry effectivePadding =
-        widget.ayahSymbolPadding ?? QuranLine.defaultAyahSymbolPadding;
+  void _syncSegmentKeys() {
+    _ayahSegmentKeys = List.generate(
+      widget.parsedAyahs.length,
+      (_) => GlobalKey(),
+    );
+  }
 
-    if (widget.ayahNumberBuilder != null) {
-      Widget customWidget = widget.ayahNumberBuilder!(
-        context,
-        ayahData.surahNumber,
-        ayahData.ayahNumber,
-      );
-      if (widget.ayahSymbolVerticalOffset != null &&
-          widget.ayahSymbolVerticalOffset != 0) {
-        customWidget = Transform.translate(
-          offset: Offset(0, widget.ayahSymbolVerticalOffset!),
-          child: customWidget,
-        );
+  /// Resolves which [ParsedAyahData] on this line corresponds to [globalPosition].
+  ///
+  /// Matches any Ayah segment containing `globalPosition.dx`, or otherwise picks
+  /// the horizontally nearest segment so presses in inter-line padding, margins,
+  /// or spaces between words resolve to the expected verse.
+  ParsedAyahData? resolveAyahAtGlobalPosition(Offset globalPosition) {
+    if (widget.parsedAyahs.isEmpty) return null;
+    if (widget.parsedAyahs.length == 1) return widget.parsedAyahs.first;
+
+    ParsedAyahData? closestAyah;
+    double minHorizontalDist = double.infinity;
+
+    for (int i = 0; i < widget.parsedAyahs.length; i++) {
+      if (i >= _ayahSegmentKeys.length) break;
+      final box =
+          _ayahSegmentKeys[i].currentContext?.findRenderObject() as RenderBox?;
+      if (box == null || !box.hasSize) continue;
+
+      final double x1 = box.localToGlobal(Offset.zero).dx;
+      final double x2 = box.localToGlobal(Offset(box.size.width, 0)).dx;
+      final double left = x1 < x2 ? x1 : x2;
+      final double right = x1 > x2 ? x1 : x2;
+
+      if (globalPosition.dx >= left && globalPosition.dx <= right) {
+        return widget.parsedAyahs[i];
       }
-      customWidget = Padding(padding: effectivePadding, child: customWidget);
-      return WidgetSpan(
-        alignment: PlaceholderAlignment.baseline,
-        baseline: TextBaseline.alphabetic,
-        child: customWidget,
-      );
+
+      final double dxDist =
+          globalPosition.dx < left
+              ? left - globalPosition.dx
+              : globalPosition.dx - right;
+
+      if (dxDist < minHorizontalDist) {
+        minHorizontalDist = dxDist;
+        closestAyah = widget.parsedAyahs[i];
+      }
     }
 
-    final Color effectiveSymbolColor =
-        widget.ayahSymbolColor ??
-        (widget.isDark
-            ? (widget.ayahSymbolDarkColor ??
-                QuranLine.defaultDarkAyahSymbolColor)
-            : (widget.ayahSymbolLightColor ??
-                QuranLine.defaultLightAyahSymbolColor));
+    return closestAyah ?? widget.parsedAyahs.first;
+  }
 
-    Widget symbolChild = ColorFiltered(
-      colorFilter: ColorFilter.mode(effectiveSymbolColor, BlendMode.srcIn),
-      child: Text(
-        ayahData.glyph!,
-        style: _numberTextStyle,
-        strutStyle: _strutStyle,
-        textDirection: TextDirection.rtl,
+  void _handleLineLongPress(LongPressStartDetails details) {
+    final ayahData = resolveAyahAtGlobalPosition(details.globalPosition);
+    if (ayahData == null) return;
+
+    final int segmentIdx = widget.parsedAyahs.indexOf(ayahData);
+    final box =
+        (segmentIdx >= 0 && segmentIdx < _ayahSegmentKeys.length)
+            ? _ayahSegmentKeys[segmentIdx].currentContext?.findRenderObject()
+                as RenderBox?
+            : null;
+    final double bottomY =
+        (box != null && box.hasSize)
+            ? box.localToGlobal(Offset(0, box.size.height)).dy
+            : details.globalPosition.dy;
+
+    widget.onLongPress?.call(
+      ayahData.surahNumber,
+      ayahData.ayahNumber,
+      LongPressStartDetails(
+        globalPosition: Offset(details.globalPosition.dx, bottomY),
+        localPosition: details.localPosition,
       ),
     );
+  }
 
-    if (widget.ayahSymbolVerticalOffset != null &&
-        widget.ayahSymbolVerticalOffset != 0) {
-      symbolChild = Transform.translate(
-        offset: Offset(0, widget.ayahSymbolVerticalOffset!),
-        child: symbolChild,
-      );
-    }
+  InlineSpan _buildAyahSymbol(BuildContext context, ParsedAyahData ayahData) {
+    final Color effectiveSymbolColor = resolveAyahSymbolColor(
+      isDark: widget.isDark,
+      ayahSymbolColor: widget.ayahSymbolColor,
+      ayahSymbolLightColor: widget.ayahSymbolLightColor,
+      ayahSymbolDarkColor: widget.ayahSymbolDarkColor,
+    );
 
-    symbolChild = Padding(padding: effectivePadding, child: symbolChild);
-
-    return WidgetSpan(
-      alignment: PlaceholderAlignment.baseline,
-      baseline: TextBaseline.alphabetic,
-      child: symbolChild,
+    return buildQcfAyahSymbolSpan(
+      context: context,
+      surahNumber: ayahData.surahNumber,
+      ayahNumber: ayahData.ayahNumber,
+      glyph: ayahData.glyph,
+      numberTextStyle: _numberTextStyle,
+      strutStyle: _strutStyle,
+      symbolColor: effectiveSymbolColor,
+      isDark: widget.isDark,
+      ayahNumberBuilder: widget.ayahNumberBuilder,
+      verticalOffset: widget.ayahSymbolVerticalOffset,
+      padding: widget.ayahSymbolPadding,
     );
   }
 
   @override
   Widget build(BuildContext context) {
     if (widget.parsedAyahs.isEmpty) return const SizedBox.shrink();
+    if (_cachedBuild != null) return _cachedBuild!;
 
     final textWidget = RichText(
       textDirection: TextDirection.rtl,
@@ -291,45 +328,14 @@ class _QuranLineState extends State<QuranLine> {
             ayahData.surahNumber,
             ayahData.ayahNumber,
           );
-          final isAyahHighlighted = bookmark != null;
-          final highlightColor = bookmark?.color ?? Colors.transparent;
-          final wordSpans = <InlineSpan>[];
-
-          for (int wIdx = 0; wIdx < ayahData.words.length; wIdx++) {
-            final wordData = ayahData.words[wIdx];
-            var charStyle = _mainTextStyle;
-
-            if (!wordData.isSpace && wordData.wordIndex != null) {
-              final wordHighlight = widget.wordHighlightIndex.lookup(
-                ayahData.surahNumber,
-                ayahData.ayahNumber,
-                wordData.wordIndex!,
-              );
-
-              if (wordHighlight != null) {
-                if (wordHighlight.textColor != null) {
-                  charStyle = charStyle.copyWith(
-                    color: wordHighlight.textColor!,
-                  );
-                }
-                if (!wordData.isSymbol &&
-                    wordHighlight.backgroundColor != null) {
-                  charStyle = charStyle.copyWith(
-                    backgroundColor: wordHighlight.backgroundColor,
-                  );
-                }
-              }
-            }
-
-            wordSpans.add(
-              TextSpan(
-                text: wordData.text,
-                style: charStyle,
-                recognizer:
-                    _recognizersReady ? _recognizers[ayahIdx][wIdx] : null,
-              ),
-            );
-          }
+          final highlightColor = resolveAyahHighlightColor(bookmark);
+          final wordSpans = buildParsedAyahWordSpans(
+            parsedAyah: ayahData,
+            baseStyle: _mainTextStyle,
+            wordHighlightIndex: widget.wordHighlightIndex,
+            recognizers:
+                ayahIdx < _recognizers.length ? _recognizers[ayahIdx] : null,
+          );
 
           if (ayahData.glyph != null) {
             wordSpans.add(_buildAyahSymbol(context, ayahData));
@@ -338,49 +344,33 @@ class _QuranLineState extends State<QuranLine> {
           return WidgetSpan(
             alignment: PlaceholderAlignment.baseline,
             baseline: TextBaseline.alphabetic,
-            child: Builder(
-              builder: (innerCtx) {
-                return GestureDetector(
-                  onLongPressStart: (details) {
-                    final box = innerCtx.findRenderObject() as RenderBox?;
-                    final double bottomY =
-                        box != null
-                            ? box.localToGlobal(Offset(0, box.size.height)).dy
-                            : details.globalPosition.dy;
-                    widget.onLongPress?.call(
-                      ayahData.surahNumber,
-                      ayahData.ayahNumber,
-                      LongPressStartDetails(
-                        globalPosition: Offset(
-                          details.globalPosition.dx,
-                          bottomY,
-                        ),
-                        localPosition: details.localPosition,
-                      ),
-                    );
-                  },
-                  child: Container(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(4.0),
-                      color:
-                          isAyahHighlighted
-                              ? highlightColor.withValues(alpha: 0.4)
-                              : null,
-                    ),
-                    child: Text.rich(
-                      TextSpan(style: _mainTextStyle, children: wordSpans),
-                      textDirection: TextDirection.rtl,
-                      strutStyle: _strutStyle,
-                    ),
-                  ),
-                );
-              },
+            child: Container(
+              key: _ayahSegmentKeys[ayahIdx],
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(4.0),
+                color: highlightColor,
+              ),
+              child: Text.rich(
+                TextSpan(style: _mainTextStyle, children: wordSpans),
+                textDirection: TextDirection.rtl,
+                strutStyle: _strutStyle,
+              ),
             ),
           );
         }),
       ),
     );
 
-    return FittedBox(fit: widget.boxFit, child: textWidget);
+    final fittedLine = FittedBox(fit: widget.boxFit, child: textWidget);
+    final Widget result =
+        widget.onLongPress == null
+            ? fittedLine
+            : GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onLongPressStart: _handleLineLongPress,
+              child: fittedLine,
+            );
+    _cachedBuild = result;
+    return result;
   }
 }

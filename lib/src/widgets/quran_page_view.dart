@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:quran_data_kit/quran_data_kit.dart';
 
@@ -133,6 +135,58 @@ class QuranPageView extends StatefulWidget {
   /// Optional custom widget displayed while a page font is downloading or loading.
   final Widget? loadingBuilder;
 
+  /// Enables or disables Ayah List Mode. When `true`, verses on each page
+  /// are displayed as a vertically scrollable plain-text list rather than
+  /// traditional 15-line Mushaf layouts. Defaults to `false`.
+  final bool isListMode;
+
+  /// Adjustable Quran verse font size in List Mode. Defaults to `24.0`.
+  final double listFontSize;
+
+  /// Whether each Ayah item displays an optional minimal header in List Mode.
+  /// Defaults to `false`.
+  final bool showAyahHeader;
+
+  /// Whether each Ayah item displays an optional minimal footer in List Mode.
+  /// Defaults to `false`.
+  final bool showAyahFooter;
+
+  /// Whether inline translation is displayed beneath verses in List Mode.
+  /// Defaults to `false`.
+  final bool showTranslation;
+
+  /// Selected translation edition used when [showTranslation] is `true`.
+  /// Defaults to [Translation.enSaheeh].
+  final Translation translation;
+
+  /// Optional target Surah number used alongside [targetAyahNumber] to
+  /// automatically scroll to a specific Ayah in List Mode.
+  final int? targetSurahNumber;
+
+  /// Optional target Ayah number to automatically scroll to in List Mode.
+  final int? targetAyahNumber;
+
+  /// Surah number of the currently playing Ayah for subtle active highlight.
+  final int? playingSurahNumber;
+
+  /// Ayah number of the currently playing Ayah for subtle active highlight.
+  final int? playingAyahNumber;
+
+  /// Custom color for the subtle divider separating Ayahs in List Mode.
+  final Color? listDividerColor;
+
+  /// Callback fired when the primary visible Ayah updates while scrolling in List Mode.
+  final void Function(int surahNumber, int ayahNumber)? onAyahVisible;
+
+  /// Callback fired when an Ayah item is tapped in List Mode.
+  final void Function(Ayah ayah)? onAyahTap;
+
+  /// Optional custom builder for each Ayah's header in List Mode.
+  final Widget Function(BuildContext context, Ayah ayah)? ayahHeaderBuilder;
+
+  /// Optional custom builder for each Ayah's footer in List Mode.
+  final Widget Function(BuildContext context, Ayah ayah)? ayahFooterBuilder;
+
   const QuranPageView({
     super.key,
     required this.pageController,
@@ -164,17 +218,32 @@ class QuranPageView extends StatefulWidget {
     this.pageBackgroundColor,
     this.isTajweed = true,
     required this.isDarkMode,
-    this.enableTwoPageLayout = true,
+    this.enableTwoPageLayout = false,
     this.twoPageBreakpoint = defaultTwoPageBreakpoint,
     this.errorBuilder,
     this.loadingBuilder,
+    this.isListMode = false,
+    this.listFontSize = QuranPreferences.defaultListFontSize,
+    this.showAyahHeader = false,
+    this.showAyahFooter = false,
+    this.showTranslation = false,
+    this.translation = Translation.enSaheeh,
+    this.targetSurahNumber,
+    this.targetAyahNumber,
+    this.playingSurahNumber,
+    this.playingAyahNumber,
+    this.listDividerColor,
+    this.onAyahVisible,
+    this.onAyahTap,
+    this.ayahHeaderBuilder,
+    this.ayahFooterBuilder,
   });
 
   @override
-  State<QuranPageView> createState() => _QuranPageViewState();
+  State<QuranPageView> createState() => QuranPageViewState();
 }
 
-class _QuranPageViewState extends State<QuranPageView> {
+class QuranPageViewState extends State<QuranPageView> {
   bool _dataReady = false;
 
   final MemoizedWordHighlightIndex _wordHighlightIndexer =
@@ -185,7 +254,16 @@ class _QuranPageViewState extends State<QuranPageView> {
   late BookmarkIndex _bookmarkIndex;
 
   late PageController _twoPageController;
+  final Map<String, GlobalKey<QuranListPageWidgetState>> _listPageKeys = {};
   bool _isSyncing = false;
+  bool? _isTwoPageActive;
+  bool _isScrolling = false;
+  bool _didPrecacheBanner = false;
+  Timer? _preloadTimer;
+  int _lastPreloadPageIndex = 0;
+  int _lastPreloadRadius = 3;
+  int? _imperativeTargetSurah;
+  int? _imperativeTargetAyah;
 
   @override
   void initState() {
@@ -194,6 +272,7 @@ class _QuranPageViewState extends State<QuranPageView> {
     _dataReady = QuranRepository.instance.isReady;
 
     final int initialPage = widget.pageController.initialPage;
+    _lastPreloadPageIndex = initialPage;
     _twoPageController = PageController(initialPage: initialPage ~/ 2);
 
     widget.pageController.addListener(_syncExternalToInternal);
@@ -214,6 +293,66 @@ class _QuranPageViewState extends State<QuranPageView> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_didPrecacheBanner) {
+      _didPrecacheBanner = true;
+      SurahHeaderWidget.precache(context).catchError((_) {});
+    }
+  }
+
+  /// Navigates to the Mushaf page containing [surahNumber]:[ayahNumber] and,
+  /// when [isListMode] is enabled, smoothly scrolls directly to that Ayah.
+  void jumpToAyah(int surahNumber, int ayahNumber) {
+    final int targetPage = getPageNumber(
+      surahNumber,
+      ayahNumber,
+    ).clamp(1, widget.quranPagesCount);
+
+    setState(() {
+      _imperativeTargetSurah = surahNumber;
+      _imperativeTargetAyah = ayahNumber;
+    });
+
+    _jumpControllersToPage(targetPage - 1);
+    _scrollMountedListPagesToAyah(targetPage, surahNumber, ayahNumber);
+  }
+
+  void _jumpControllersToPage(int targetIndex) {
+    _isSyncing = true;
+    if (widget.pageController.hasClients &&
+        (widget.pageController.page?.round() ?? -1) != targetIndex) {
+      widget.pageController.jumpToPage(targetIndex);
+    }
+    if (_twoPageController.hasClients &&
+        (_twoPageController.page?.round() ?? -1) != targetIndex ~/ 2) {
+      _twoPageController.jumpToPage(targetIndex ~/ 2);
+    }
+    _isSyncing = false;
+  }
+
+  void _scrollMountedListPagesToAyah(
+    int targetPage,
+    int surahNumber,
+    int ayahNumber,
+  ) {
+    if (!widget.isListMode) return;
+
+    final List<GlobalKey<QuranListPageWidgetState>?> pageKeys = [
+      _listPageKeys['single_mode_$targetPage'],
+      _listPageKeys['two_mode_$targetPage'],
+    ];
+    if (!pageKeys.any((k) => k?.currentState != null)) return;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      for (final key in pageKeys) {
+        key?.currentState?.scrollToAyah(surahNumber, ayahNumber);
+      }
+    });
+  }
+
+  @override
   void didUpdateWidget(covariant QuranPageView oldWidget) {
     super.didUpdateWidget(oldWidget);
 
@@ -223,6 +362,12 @@ class _QuranPageViewState extends State<QuranPageView> {
     if (oldWidget.pageController != widget.pageController) {
       oldWidget.pageController.removeListener(_syncExternalToInternal);
       widget.pageController.addListener(_syncExternalToInternal);
+    }
+
+    if (oldWidget.targetSurahNumber != widget.targetSurahNumber ||
+        oldWidget.targetAyahNumber != widget.targetAyahNumber) {
+      _imperativeTargetSurah = null;
+      _imperativeTargetAyah = null;
     }
 
     if (oldWidget.enableTwoPageLayout != widget.enableTwoPageLayout) {
@@ -244,15 +389,56 @@ class _QuranPageViewState extends State<QuranPageView> {
 
   @override
   void dispose() {
+    _preloadTimer?.cancel();
     widget.pageController.removeListener(_syncExternalToInternal);
     _twoPageController.removeListener(_syncInternalToExternal);
     _twoPageController.dispose();
+    _listPageKeys.clear();
     super.dispose();
+  }
+
+  void _syncLayoutMode(bool useTwoPageMode) {
+    if (_isTwoPageActive == useTwoPageMode) return;
+    final bool? previousMode = _isTwoPageActive;
+    _isTwoPageActive = useTwoPageMode;
+    if (previousMode == null) return;
+
+    final int activeSinglePage =
+        widget.pageController.hasClients
+            ? (widget.pageController.page?.round() ??
+                widget.pageController.initialPage)
+            : widget.pageController.initialPage;
+    final int targetPair = activeSinglePage ~/ 2;
+
+    if (useTwoPageMode &&
+        !_twoPageController.hasClients &&
+        _twoPageController.initialPage != targetPair) {
+      _twoPageController.removeListener(_syncInternalToExternal);
+      _twoPageController.dispose();
+      _twoPageController = PageController(initialPage: targetPair);
+      _twoPageController.addListener(_syncInternalToExternal);
+    }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _isSyncing = true;
+      if (widget.pageController.hasClients &&
+          (widget.pageController.page?.round() ?? -1) != activeSinglePage) {
+        widget.pageController.jumpToPage(activeSinglePage);
+      }
+      if (useTwoPageMode &&
+          _twoPageController.hasClients &&
+          (_twoPageController.page?.round() ?? -1) != targetPair) {
+        _twoPageController.jumpToPage(targetPair);
+      }
+      _isSyncing = false;
+    });
   }
 
   /// Synchronizes the single-page controller's position into the dual-page controller.
   void _syncExternalToInternal() {
     if (_isSyncing ||
+        _isTwoPageActive != true ||
         !widget.pageController.hasClients ||
         !_twoPageController.hasClients) {
       return;
@@ -271,6 +457,7 @@ class _QuranPageViewState extends State<QuranPageView> {
   /// Synchronizes the dual-page controller's position back into the single-page controller.
   void _syncInternalToExternal() {
     if (_isSyncing ||
+        _isTwoPageActive != true ||
         !widget.pageController.hasClients ||
         !_twoPageController.hasClients) {
       return;
@@ -278,11 +465,44 @@ class _QuranPageViewState extends State<QuranPageView> {
     _isSyncing = true;
     final int pairPage =
         _twoPageController.page?.round() ?? _twoPageController.initialPage;
-    final int targetSingle = pairPage * 2;
-    if (widget.pageController.page?.round() != targetSingle) {
+    final int currentSingle =
+        widget.pageController.page?.round() ??
+        widget.pageController.initialPage;
+    if (currentSingle ~/ 2 != pairPage) {
+      final int targetSingle = pairPage * 2;
       widget.pageController.jumpToPage(targetSingle);
     }
     _isSyncing = false;
+  }
+
+  void _handlePageChanged(int pageNum, {bool isTwoPage = false}) {
+    if (!_isSyncing &&
+        _imperativeTargetSurah != null &&
+        _imperativeTargetAyah != null) {
+      final int targetPage = getPageNumber(
+        _imperativeTargetSurah!,
+        _imperativeTargetAyah!,
+      );
+      final bool isTargetVisible =
+          targetPage == pageNum || (isTwoPage && targetPage == pageNum + 1);
+      if (!isTargetVisible) {
+        _imperativeTargetSurah = null;
+        _imperativeTargetAyah = null;
+      }
+    }
+    widget.onPageChanged?.call(pageNum);
+  }
+
+  /// Defers neighbor font prefetching until scroll settles so active swipe
+  /// animations are never interrupted by background font loading.
+  void _schedulePreload(int pageIndex, {int radius = 3, int delayMs = 140}) {
+    _lastPreloadPageIndex = pageIndex;
+    _lastPreloadRadius = radius;
+    _preloadTimer?.cancel();
+    _preloadTimer = Timer(Duration(milliseconds: delayMs), () {
+      if (!mounted || _isScrolling) return;
+      _preloadFonts(pageIndex, radius: radius);
+    });
   }
 
   /// Initiates font prefetching for neighboring pages.
@@ -312,22 +532,65 @@ class _QuranPageViewState extends State<QuranPageView> {
               constraints.maxWidth >= widget.twoPageBreakpoint;
           final bool useTwoPageMode =
               widget.enableTwoPageLayout && isWideScreen;
+          _syncLayoutMode(useTwoPageMode);
+
+          final Widget activeReader = NotificationListener<ScrollNotification>(
+            onNotification: (notification) {
+              if (notification.metrics.axis == Axis.horizontal) {
+                if (notification is ScrollStartNotification) {
+                  _isScrolling = true;
+                  _preloadTimer?.cancel();
+                } else if (notification is ScrollEndNotification) {
+                  _isScrolling = false;
+                  _schedulePreload(
+                    _lastPreloadPageIndex,
+                    radius: _lastPreloadRadius,
+                    delayMs: 32,
+                  );
+                }
+              }
+              return false;
+            },
+            child:
+                useTwoPageMode
+                    ? _buildTwoPageLayout(
+                      key: const ValueKey('two_page_view'),
+                      physics: physics,
+                    )
+                    : _buildSinglePageLayout(
+                      key: const ValueKey('single_page_view'),
+                      physics: physics,
+                    ),
+          );
 
           return Container(
             color: widget.pageBackgroundColor ?? Colors.transparent,
-            child: IndexedStack(
-              index: useTwoPageMode ? 0 : 1,
-              children: [
-                _buildTwoPageLayout(
-                  key: const ValueKey('two_page_view'),
-                  physics: physics,
-                ),
-                _buildSinglePageLayout(
-                  key: const ValueKey('single_page_view'),
-                  physics: physics,
-                ),
-              ],
-            ),
+            child:
+                useTwoPageMode
+                    ? Stack(
+                      children: [
+                        // Keep widget.pageController attached to a zero-cost
+                        // 1x1 offstage viewport in two-page mode so external
+                        // controller.page queries and jumpToPage calls still work
+                        // without mounting offscreen Mushaf pages.
+                        Offstage(
+                          offstage: true,
+                          child: SizedBox(
+                            width: 1,
+                            height: 1,
+                            child: PageView.builder(
+                              key: const ValueKey('page_controller_anchor'),
+                              controller: widget.pageController,
+                              physics: const NeverScrollableScrollPhysics(),
+                              itemCount: QuranRepository.instance.pages.length,
+                              itemBuilder: (_, _) => const SizedBox.shrink(),
+                            ),
+                          ),
+                        ),
+                        activeReader,
+                      ],
+                    )
+                    : activeReader,
           );
         },
       ),
@@ -335,6 +598,16 @@ class _QuranPageViewState extends State<QuranPageView> {
   }
 
   /// Builds the standard single-page [PageView].
+  Widget _wrapWithBars(Widget body) {
+    return Column(
+      children: [
+        if (widget.topBar != null) widget.topBar!,
+        Expanded(child: body),
+        if (widget.bottomBar != null) widget.bottomBar!,
+      ],
+    );
+  }
+
   Widget _buildSinglePageLayout({
     required Key key,
     required ScrollPhysics physics,
@@ -347,27 +620,21 @@ class _QuranPageViewState extends State<QuranPageView> {
       controller: widget.pageController,
       physics: physics,
       itemCount: pages.length,
+      allowImplicitScrolling: true,
       onPageChanged: (index) {
         final int pageNum = index + 1;
-        widget.onPageChanged?.call(pageNum);
-        _preloadFonts(index, radius: 3);
+        _handlePageChanged(pageNum);
+        _schedulePreload(index, radius: 3);
       },
-      itemBuilder: (context, index) {
-        return Column(
-          children: [
-            if (widget.topBar != null) widget.topBar!,
-            Expanded(
-              child: _buildPageItem(
-                index: index,
-                pages: pages,
-                wordOffsets: wordOffsets,
-                isTwoPageMode: false,
-              ),
+      itemBuilder:
+          (context, index) => _wrapWithBars(
+            _buildPageItem(
+              index: index,
+              pages: pages,
+              wordOffsets: wordOffsets,
+              isTwoPageMode: false,
             ),
-            if (widget.bottomBar != null) widget.bottomBar!,
-          ],
-        );
-      },
+          ),
     );
   }
 
@@ -387,55 +654,48 @@ class _QuranPageViewState extends State<QuranPageView> {
       itemCount: pairCount,
       onPageChanged: (index) {
         final int rightPageNum = (index * 2) + 1;
-        widget.onPageChanged?.call(rightPageNum);
-        _preloadFonts(index * 2, radius: 4);
+        _handlePageChanged(rightPageNum, isTwoPage: true);
+        _schedulePreload(index * 2, radius: 4);
       },
       itemBuilder: (context, index) {
         final int rightPageIndex = index * 2;
         final int leftPageIndex = index * 2 + 1;
 
-        return Column(
-          children: [
-            if (widget.topBar != null) widget.topBar!,
-            Expanded(
-              child: Row(
-                textDirection: TextDirection.rtl,
-                children: [
-                  Expanded(
-                    child:
-                        rightPageIndex < pages.length
-                            ? _buildPageItem(
-                              index: rightPageIndex,
-                              pages: pages,
-                              wordOffsets: wordOffsets,
-                              isTwoPageMode: true,
-                            )
-                            : const SizedBox.shrink(),
-                  ),
-                  const _TwoPageSpineDivider(),
-                  Expanded(
-                    child:
-                        leftPageIndex < pages.length
-                            ? _buildPageItem(
-                              index: leftPageIndex,
-                              pages: pages,
-                              wordOffsets: wordOffsets,
-                              isTwoPageMode: true,
-                            )
-                            : const SizedBox.shrink(),
-                  ),
-                ],
-              ),
-            ),
-            if (widget.bottomBar != null) widget.bottomBar!,
-          ],
+        return _wrapWithBars(
+          Row(
+            textDirection: TextDirection.rtl,
+            children: [
+              _buildSpreadPagePane(rightPageIndex, pages, wordOffsets),
+              const _TwoPageSpineDivider(),
+              _buildSpreadPagePane(leftPageIndex, pages, wordOffsets),
+            ],
+          ),
         );
       },
     );
   }
 
-  /// Instantiates a [QuranSinglePageWidget] configured with pre-computed highlight indexes
-  /// and responsive constraint options.
+  Widget _buildSpreadPagePane(
+    int pageIndex,
+    List<QuranPage> pages,
+    Map<int, Map<int, Map<String, int>>> wordOffsets,
+  ) {
+    return Expanded(
+      child:
+          pageIndex < pages.length
+              ? _buildPageItem(
+                index: pageIndex,
+                pages: pages,
+                wordOffsets: wordOffsets,
+                isTwoPageMode: true,
+              )
+              : const SizedBox.shrink(),
+    );
+  }
+
+  /// Instantiates either a [QuranListPageWidget] (when [QuranPageView.isListMode]
+  /// is enabled) or a traditional [QuranSinglePageWidget] configured with
+  /// pre-computed highlight indexes and responsive constraint options.
   Widget _buildPageItem({
     required int index,
     required List<QuranPage> pages,
@@ -444,10 +704,110 @@ class _QuranPageViewState extends State<QuranPageView> {
   }) {
     final int pageNum = index + 1;
     final String keyPrefix = isTwoPageMode ? 'two_mode' : 'single_mode';
+    final Color? symbolColor =
+        widget.ayahSymbolColor ?? widget.surahHeaderColor;
+    final Color? symbolLightColor =
+        widget.ayahSymbolLightColor ?? widget.surahHeaderLightColor;
+    final Color? symbolDarkColor =
+        widget.ayahSymbolDarkColor ?? widget.surahHeaderDarkColor;
 
+    if (widget.isListMode) {
+      return _buildListPageItem(
+        page: pages[index],
+        pageNum: pageNum,
+        keyPrefix: keyPrefix,
+        symbolColor: symbolColor,
+        symbolLightColor: symbolLightColor,
+        symbolDarkColor: symbolDarkColor,
+      );
+    }
+
+    return _buildMushafPageItem(
+      index: index,
+      page: pages[index],
+      pageNum: pageNum,
+      keyPrefix: keyPrefix,
+      wordOffsets: wordOffsets,
+      isTwoPageMode: isTwoPageMode,
+      symbolColor: symbolColor,
+      symbolLightColor: symbolLightColor,
+      symbolDarkColor: symbolDarkColor,
+    );
+  }
+
+  Widget _buildListPageItem({
+    required QuranPage page,
+    required int pageNum,
+    required String keyPrefix,
+    required Color? symbolColor,
+    required Color? symbolLightColor,
+    required Color? symbolDarkColor,
+  }) {
+    final listKey = _listPageKeys.putIfAbsent(
+      '${keyPrefix}_$pageNum',
+      () => GlobalKey<QuranListPageWidgetState>(),
+    );
+
+    return QuranListPageWidget(
+      key: listKey,
+      page: page,
+      pageIndex: pageNum,
+      wordHighlightIndex: _wordHighlightIndex,
+      bookmarkIndex: _bookmarkIndex,
+      fontSize: widget.listFontSize,
+      showAyahHeader: widget.showAyahHeader,
+      showAyahFooter: widget.showAyahFooter,
+      showTranslation: widget.showTranslation,
+      translation: widget.translation,
+      targetSurahNumber: _imperativeTargetSurah ?? widget.targetSurahNumber,
+      targetAyahNumber: _imperativeTargetAyah ?? widget.targetAyahNumber,
+      playingSurahNumber: widget.playingSurahNumber,
+      playingAyahNumber: widget.playingAyahNumber,
+      onAyahVisible: widget.onAyahVisible,
+      onAyahTap: widget.onAyahTap,
+      onWordTap: widget.onWordTap,
+      onLongPress: widget.onLongPress,
+      surahHeaderBuilder: widget.surahHeaderBuilder,
+      basmallahBuilder: widget.basmallahBuilder,
+      pageHeaderBuilder: widget.pageHeaderBuilder,
+      pageFooterBuilder: widget.pageFooterBuilder,
+      ayahNumberBuilder: widget.ayahNumberBuilder,
+      ayahHeaderBuilder: widget.ayahHeaderBuilder,
+      ayahFooterBuilder: widget.ayahFooterBuilder,
+      surahHeaderColor: widget.surahHeaderColor,
+      surahHeaderLightColor: widget.surahHeaderLightColor,
+      surahHeaderDarkColor: widget.surahHeaderDarkColor,
+      surahHeaderTextColor: widget.surahHeaderTextColor,
+      surahHeaderBottomPadding: widget.surahHeaderBottomPadding,
+      basmallahColor: widget.basmallahColor,
+      ayahSymbolColor: symbolColor,
+      ayahSymbolLightColor: symbolLightColor,
+      ayahSymbolDarkColor: symbolDarkColor,
+      ayahSymbolVerticalOffset: widget.ayahSymbolVerticalOffset,
+      ayahSymbolPadding: widget.ayahSymbolPadding,
+      ayahStyle: widget.ayahStyle,
+      dividerColor: widget.listDividerColor,
+      isTajweed: widget.isTajweed,
+      isDark: widget.isDarkMode,
+      errorBuilder: widget.errorBuilder,
+      loadingBuilder: widget.loadingBuilder,
+    );
+  }
+
+  Widget _buildMushafPageItem({
+    required int index,
+    required QuranPage page,
+    required int pageNum,
+    required String keyPrefix,
+    required Map<int, Map<int, Map<String, int>>> wordOffsets,
+    required bool isTwoPageMode,
+    required Color? symbolColor,
+    required Color? symbolLightColor,
+    required Color? symbolDarkColor,
+  }) {
     return QuranSinglePageWidget(
       key: ValueKey('page_${keyPrefix}_$pageNum'),
-      page: pages[index],
+      page: page,
       pageIndex: pageNum,
       wordHighlightIndex: _wordHighlightIndex,
       bookmarkIndex: _bookmarkIndex,
@@ -465,11 +825,9 @@ class _QuranPageViewState extends State<QuranPageView> {
       pageHeaderBuilder: widget.pageHeaderBuilder,
       pageFooterBuilder: widget.pageFooterBuilder,
       ayahNumberBuilder: widget.ayahNumberBuilder,
-      ayahSymbolColor: widget.ayahSymbolColor ?? widget.surahHeaderColor,
-      ayahSymbolLightColor:
-          widget.ayahSymbolLightColor ?? widget.surahHeaderLightColor,
-      ayahSymbolDarkColor:
-          widget.ayahSymbolDarkColor ?? widget.surahHeaderDarkColor,
+      ayahSymbolColor: symbolColor,
+      ayahSymbolLightColor: symbolLightColor,
+      ayahSymbolDarkColor: symbolDarkColor,
       ayahSymbolVerticalOffset: widget.ayahSymbolVerticalOffset,
       ayahSymbolPadding: widget.ayahSymbolPadding,
       ayahStyle: widget.ayahStyle,

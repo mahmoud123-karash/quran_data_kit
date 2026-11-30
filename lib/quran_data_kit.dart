@@ -21,6 +21,8 @@ import 'package:quran_data_kit/src/utils/quran_helpers.dart';
 // ---------------------------------------------------------------------------
 export 'src/widgets/quran_page_view.dart';
 export 'src/widgets/quran_single_page_widget.dart';
+export 'src/widgets/quran_list_page_widget.dart';
+export 'src/widgets/ayah_list_item_widget.dart';
 export 'src/widgets/surah_header_widget.dart';
 export 'src/widgets/surah_text_widget.dart';
 export 'src/widgets/basmallah_widget.dart';
@@ -51,6 +53,7 @@ export 'src/data/suwar.dart';
 // 4. Services & Utilities
 // ---------------------------------------------------------------------------
 export 'src/services/get_page.dart';
+export 'src/services/quran_preferences.dart';
 export 'src/utils/font_loader_service.dart';
 export 'src/utils/quran_helpers.dart';
 export 'src/utils/quran_text_styles.dart';
@@ -88,7 +91,7 @@ const int totalVerseCount = 6236;
 const String basmala = 'بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ';
 
 /// The Arabic Sajdah indicator label.
-const String sajdah = 'سَجْدَةٌ';
+const String sajdahLabel = 'سَجْدَةٌ';
 
 // ---------------------------------------------------------------------------
 // 6. Page Data Helpers
@@ -123,23 +126,48 @@ List<Ayah> getPageAyahs(int pageNumber) {
 // 7. Surah Metadata Helpers
 // ---------------------------------------------------------------------------
 
+/// Returns Surah name.
+/// If showSurahText is true, it will prepend the Surah label to the name.
+/// If enableTashkeel is true, it will use the surah name with tashkeel.
+String getSurahName(
+  int surahNumber, {
+  bool showSurahText = true,
+  bool enableTashkeel = false,
+}) {
+  _validateSurah(surahNumber);
+
+  final surahLabel = enableTashkeel ? 'سُورَةٌ' : 'سورة';
+
+  String surahName = '';
+
+  if (enableTashkeel) {
+    final surah = surahs[surahNumber - 1];
+    surahName = showSurahText ? '$surahLabel ${surah.nameAr}' : surah.nameAr;
+  } else {
+    final arabicName = surah[surahNumber - 1]['arabic'].toString();
+    surahName = showSurahText ? '$surahLabel $arabicName' : arabicName;
+  }
+
+  return surahName;
+}
+
 /// Returns the transliterated (romanised) Surah name for [surahNumber].
-String getSurahName(int surahNumber) {
+String getSurahTransliteratedName(int surahNumber) {
   _validateSurah(surahNumber);
   return surah[surahNumber - 1]['name'].toString();
+}
+
+/// Returns the Arabic name of [surahNumber].
+String getSurahNameArabic(int surahNumber) {
+  _validateSurah(surahNumber);
+  final arabicName = surah[surahNumber - 1]['arabic'].toString();
+  return arabicName;
 }
 
 /// Returns the English meaning/name of [surahNumber].
 String getSurahNameEnglish(int surahNumber) {
   _validateSurah(surahNumber);
   return surah[surahNumber - 1]['english'].toString();
-}
-
-/// Returns the Arabic name of [surahNumber].
-String getSurahNameArabic(int surahNumber, {bool showSurahText = false}) {
-  _validateSurah(surahNumber);
-  final arabicName = surah[surahNumber - 1]['arabic'].toString();
-  return showSurahText ? 'سورة $arabicName' : arabicName;
 }
 
 /// Returns the Turkish name of [surahNumber].
@@ -160,15 +188,23 @@ String getSurahNameRussian(int surahNumber) {
   return surah[surahNumber - 1]['russian']?.toString() ?? '';
 }
 
+/// Returns 'مكية' for Makkah or 'مدنية' for Madinah for [surahNumber].
+String getPlaceOfRevelationArabic(
+  int surahNumber, {
+  bool enableTashkeel = false,
+}) {
+  final isMakkah = getPlaceOfRevelation(surahNumber) == 'Makkah';
+  if (enableTashkeel) {
+    return isMakkah ? 'مَكِّيَّةٌ' : 'مَدَنِيَّةٌ';
+  } else {
+    return isMakkah ? 'مكية' : 'مدنية';
+  }
+}
+
 /// Returns the place of revelation ('Makkah' or 'Madinah') for [surahNumber].
 String getPlaceOfRevelation(int surahNumber) {
   _validateSurah(surahNumber);
   return surah[surahNumber - 1]['place'].toString();
-}
-
-/// Returns 'مكية' for Makkah or 'مدنية' for Madinah for [surahNumber].
-String getPlaceOfRevelationArabic(int surahNumber) {
-  return getPlaceOfRevelation(surahNumber) == 'Makkah' ? 'مكية' : 'مدنية';
 }
 
 /// Returns the total Ayah count in [surahNumber].
@@ -324,14 +360,25 @@ List<int> getHizbNumbersByJuz(int juzNumber) {
 
 /// Returns the Arabic name of [juzNumber] (1–30).
 ///
-/// When [showJuzText] is `true` (default), prepends 'الجزء ' (e.g. 'الجزء الأول').
+/// When [showJuzText] is `true` (default), prepends 'الْجُزْءُ ' (e.g. 'الْجُزْءُ الأول').
 /// When `false`, returns only the ordinal (e.g. 'الأول').
-String getJuzNameArabic(int juzNumber, {bool showJuzText = true}) {
+String getJuzNameArabic(
+  int juzNumber, {
+  bool showJuzText = true,
+  bool enableTashkeel = false,
+}) {
   if (juzNumber < 1 || juzNumber > totalJuzCount) {
     throw RangeError.range(juzNumber, 1, totalJuzCount, 'juzNumber');
   }
-  final name = juzNamesArabic[juzNumber - 1];
-  return showJuzText ? 'الجزء $name' : name;
+
+  final juzText = enableTashkeel ? 'الْجُزْءُ' : 'الجزء';
+
+  final name =
+      enableTashkeel
+          ? juzNamesArabicTashkeel[juzNumber - 1]
+          : juzNamesArabic[juzNumber - 1];
+
+  return showJuzText ? '$juzText $name' : name;
 }
 
 /// Returns the English name of [juzNumber] (1–30).
@@ -348,15 +395,20 @@ String getJuzNameEnglish(int juzNumber, {bool showJuzText = true}) {
 
 /// Returns the localized name of [juzNumber] (1–30).
 ///
-/// When [isArabic] is `true` (default), returns the Arabic name (e.g. 'الجزء الأول').
+/// When [isArabic] is `true` (default), returns the Arabic name (e.g. 'الْجُزْءُ الأول').
 /// When `false`, returns the English name (e.g. 'First Juz').
 String getJuzName(
   int juzNumber, {
   bool isArabic = true,
   bool showJuzText = true,
+  bool enableTashkeel = false,
 }) {
   return isArabic
-      ? getJuzNameArabic(juzNumber, showJuzText: showJuzText)
+      ? getJuzNameArabic(
+        juzNumber,
+        showJuzText: showJuzText,
+        enableTashkeel: enableTashkeel,
+      )
       : getJuzNameEnglish(juzNumber, showJuzText: showJuzText);
 }
 
@@ -383,6 +435,22 @@ int getQuarterNumber(int surahNumber, int ayaNo) {
     }
   }
   return current;
+}
+
+/// Return hizb number
+int getHizbNumber(int pageNumber) {
+  _validatePage(pageNumber);
+  int current = 0;
+  for (int i = 0; i < quarters.length; i++) {
+    final qPage = getPageNumber(quarters[i]['surah']!, quarters[i]['ayah']!);
+    if (pageNumber >= qPage) {
+      current = i;
+    } else {
+      break;
+    }
+  }
+  final hizb = ((current) ~/ 4) + 1;
+  return hizb;
 }
 
 /// Returns the currently active Hizb/quarter label for the top of [pageNumber].
@@ -415,10 +483,10 @@ String _buildHizbLabel(int quarter, bool isArabic) {
     };
   } else {
     return switch (quarterInHizb) {
-      1 => 'Hizb $hizbStr',
-      2 => '1/4 Hizb $hizbStr',
-      3 => '1/2 Hizb $hizbStr',
-      _ => '3/4 Hizb $hizbStr',
+      1 => 'Hizb $hizb',
+      2 => '1/4 Hizb $hizb',
+      3 => '1/2 Hizb $hizb',
+      _ => '3/4 Hizb $hizb',
     };
   }
 }
@@ -549,6 +617,12 @@ List<Quarter> get quartersList =>
 Ayah getAyah(int surahNumber, int ayahNumber) => allAyahs.firstWhere(
   (a) => a.surahNumber == surahNumber && a.ayahNumber == ayahNumber,
 );
+
+/// Returns all [Ayah]s belonging to [surahNumber] (1–114) in sequential order.
+List<Ayah> getSurahAyahs(int surahNumber) {
+  _validateSurah(surahNumber);
+  return List<Ayah>.unmodifiable(surahs[surahNumber - 1].ayahs);
+}
 
 /// Returns all 15 Sajdah (prostration of recitation) verses of the Holy Quran.
 List<Ayah> getSajdahVerses() {

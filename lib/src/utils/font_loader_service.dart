@@ -4,6 +4,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -169,7 +170,10 @@ class QdkFontLoader {
       return existingTask;
     }
 
-    final task = _loadFontInternal(pageNumber);
+    final task =
+        debugLoadOverride != null
+            ? debugLoadOverride!(pageNumber)
+            : _loadFontInternal(pageNumber);
 
     _loadingTasks[pageNumber] = task;
 
@@ -244,10 +248,14 @@ class QdkFontLoader {
           continue;
         }
 
-        await Future<void>.delayed(Duration.zero);
+        // Pace speculative background neighbor prefetching across multiple
+        // frames so it never stalls active page-turn animations.
+        await Future<void>.delayed(const Duration(milliseconds: 50));
 
-        if (myGeneration != _generation) {
-          return;
+        if (myGeneration != _generation ||
+            _loadedPages.contains(page) ||
+            _loadingTasks.containsKey(page)) {
+          continue;
         }
 
         try {
@@ -264,87 +272,64 @@ class QdkFontLoader {
   /// Loads and registers every generated variant for a single Quran page.
   static Future<void> _loadFontInternal(int pageNumber) async {
     final fontName = getBaseFontFamily(pageNumber);
+    final int lightArgb = ayahNumberLightColor.toARGB32();
+    final int darkArgb = ayahNumberDarkColor.toARGB32();
 
-    Uint8List fontBytes;
+    final _PreparedFontVariants variants;
 
     if (_currentMode == FontStorageMode.permanentDisk) {
       final fontDir = await _getFontDirectory();
       final fontPath = '${fontDir.path}/$fontName.ttf';
-      final file = File(fontPath);
 
-      if (await file.exists() && await file.length() > 1000) {
-        fontBytes = await file.readAsBytes();
+      final cachedVariants = await Isolate.run(
+        () => _prepareVariantsFromDiskFile(fontPath, lightArgb, darkArgb),
+      );
+
+      if (cachedVariants != null) {
+        variants = cachedVariants;
       } else {
         final gzipBytes = await _loadCompressedFont(fontName);
-        fontBytes = await _decompressInIsolate(gzipBytes);
-        final tempFile = File('${file.path}.part');
-        await tempFile.parent.create(recursive: true);
-        await tempFile.writeAsBytes(fontBytes, flush: true);
-        if (await file.exists()) {
-          try {
-            await file.delete();
-          } catch (_) {}
+        variants = await Isolate.run(
+          () => _decompressSaveAndPrepareVariants(
+            gzipBytes,
+            fontPath,
+            lightArgb,
+            darkArgb,
+          ),
+        );
+        if (variants.savedToDisk) {
+          onPageFontSaved?.call(pageNumber);
         }
-        await tempFile.rename(file.path);
-        onPageFontSaved?.call(pageNumber);
       }
     } else {
       final gzipBytes = await _loadCompressedFont(fontName);
-      fontBytes = await _decompressInIsolate(gzipBytes);
+      variants = await Isolate.run(
+        () => _decompressAndPrepareVariants(gzipBytes, lightArgb, darkArgb),
+      );
     }
 
-    final lightTajweedBytes = _modifyCpalAyahNumberColor(
-      Uint8List.fromList(fontBytes),
-      rimColor: ayahNumberLightColor,
-      accentColor: ayahNumberLightColor,
-      fillColor: const Color(0x00000000),
-    );
-    await _registerFont(lightTajweedBytes, getTajweedLightFamily(pageNumber));
-
-    var darkBytes = _modifyCpalBaseColor(
-      Uint8List.fromList(fontBytes),
-      const Color(0xFFFFFFFF),
-    );
-    darkBytes = _modifyCpalAyahNumberColor(
-      darkBytes,
-      rimColor: ayahNumberDarkColor,
-      accentColor: ayahNumberDarkColor,
-      fillColor: const Color(0x00000000),
-    );
-    await _registerFont(darkBytes, getTajweedDarkFamily(pageNumber));
-
-    var noTajweedLightBytes = _modifyCpalAllColors(
-      Uint8List.fromList(fontBytes),
-      const Color(0xFF000000),
-    );
-    noTajweedLightBytes = _modifyCpalAyahNumberColor(
-      noTajweedLightBytes,
-      rimColor: ayahNumberLightColor,
-      accentColor: ayahNumberLightColor,
-      fillColor: const Color(0x00000000),
-    );
-    await _registerFont(
-      noTajweedLightBytes,
-      getNoTajweedLightFamily(pageNumber),
-    );
-
-    var noTajweedDarkBytes = _modifyCpalAllColors(
-      Uint8List.fromList(fontBytes),
-      const Color(0xFFFFFFFF),
-    );
-    noTajweedDarkBytes = _modifyCpalAyahNumberColor(
-      noTajweedDarkBytes,
-      rimColor: ayahNumberDarkColor,
-      accentColor: ayahNumberDarkColor,
-      fillColor: const Color(0x00000000),
-    );
-    await _registerFont(noTajweedDarkBytes, getNoTajweedDarkFamily(pageNumber));
-
-    final redBytes = _modifyCpalAllColors(
-      Uint8List.fromList(fontBytes),
-      const Color(0xFFFF0000),
-    );
-    await _registerFont(redBytes, getRedFamily(pageNumber));
+    await Future.wait([
+      _registerFont(
+        variants.lightTajweed.materialize().asUint8List(),
+        getTajweedLightFamily(pageNumber),
+      ),
+      _registerFont(
+        variants.darkTajweed.materialize().asUint8List(),
+        getTajweedDarkFamily(pageNumber),
+      ),
+      _registerFont(
+        variants.noTajweedLight.materialize().asUint8List(),
+        getNoTajweedLightFamily(pageNumber),
+      ),
+      _registerFont(
+        variants.noTajweedDark.materialize().asUint8List(),
+        getNoTajweedDarkFamily(pageNumber),
+      ),
+      _registerFont(
+        variants.red.materialize().asUint8List(),
+        getRedFamily(pageNumber),
+      ),
+    ]);
   }
 
   /// Registers a font blob under the provided family name for Flutter text rendering.
@@ -634,202 +619,6 @@ class QdkFontLoader {
     });
   }
 
-  /// Replaces dark base palette entries with the provided color while preserving the
-  /// rest of the font data intact.
-  static Uint8List _modifyCpalBaseColor(
-    Uint8List fontBytes,
-    Color newBaseColor,
-  ) {
-    if (fontBytes.length < 12) return fontBytes;
-
-    final bd = ByteData.view(
-      fontBytes.buffer,
-      fontBytes.offsetInBytes,
-      fontBytes.lengthInBytes,
-    );
-    final numTables = bd.getUint16(4);
-    int? cpalOffset;
-    int? cpalLength;
-    const cpalTag = 0x4350414C;
-
-    for (int i = 0; i < numTables; i++) {
-      final recordOffset = 12 + i * 16;
-      if (recordOffset + 16 > fontBytes.length) break;
-      final tag = bd.getUint32(recordOffset);
-      if (tag == cpalTag) {
-        cpalOffset = bd.getUint32(recordOffset + 8);
-        cpalLength = bd.getUint32(recordOffset + 12);
-        break;
-      }
-    }
-
-    if (cpalOffset == null || cpalLength == null) return fontBytes;
-    if (cpalOffset + cpalLength > fontBytes.length) return fontBytes;
-    if (cpalOffset + 12 > fontBytes.length) return fontBytes;
-
-    final numColorRecords = bd.getUint16(cpalOffset + 6);
-    final colorRecordsArrayOffset = bd.getUint32(cpalOffset + 8);
-    final absoluteOffset = cpalOffset + colorRecordsArrayOffset;
-
-    final newR = (newBaseColor.r * 255).round();
-    final newG = (newBaseColor.g * 255).round();
-    final newB = (newBaseColor.b * 255).round();
-    final newA = (newBaseColor.a * 255).round();
-
-    for (int i = 0; i < numColorRecords; i++) {
-      final colorOffset = absoluteOffset + i * 4;
-      if (colorOffset + 4 > fontBytes.length) break;
-
-      final b = fontBytes[colorOffset];
-      final g = fontBytes[colorOffset + 1];
-      final r = fontBytes[colorOffset + 2];
-      final a = fontBytes[colorOffset + 3];
-
-      if (r <= 30 && g <= 30 && b <= 30 && a >= 200) {
-        fontBytes[colorOffset] = newB;
-        fontBytes[colorOffset + 1] = newG;
-        fontBytes[colorOffset + 2] = newR;
-        fontBytes[colorOffset + 3] = newA;
-      }
-    }
-
-    return fontBytes;
-  }
-
-  /// Recolors all palette entries in the font to the provided color.
-  static Uint8List _modifyCpalAllColors(Uint8List fontBytes, Color color) {
-    if (fontBytes.length < 12) return fontBytes;
-
-    final bd = ByteData.view(
-      fontBytes.buffer,
-      fontBytes.offsetInBytes,
-      fontBytes.lengthInBytes,
-    );
-    final numTables = bd.getUint16(4);
-    int? cpalOffset;
-    int? cpalLength;
-    const cpalTag = 0x4350414C;
-
-    for (int i = 0; i < numTables; i++) {
-      final recordOffset = 12 + i * 16;
-      if (recordOffset + 16 > fontBytes.length) break;
-      final tag = bd.getUint32(recordOffset);
-      if (tag == cpalTag) {
-        cpalOffset = bd.getUint32(recordOffset + 8);
-        cpalLength = bd.getUint32(recordOffset + 12);
-        break;
-      }
-    }
-
-    if (cpalOffset == null || cpalLength == null) return fontBytes;
-    if (cpalOffset + cpalLength > fontBytes.length) return fontBytes;
-    if (cpalOffset + 12 > fontBytes.length) return fontBytes;
-
-    final numColorRecords = bd.getUint16(cpalOffset + 6);
-    final colorRecordsArrayOffset = bd.getUint32(cpalOffset + 8);
-    final absoluteOffset = cpalOffset + colorRecordsArrayOffset;
-
-    final newR = (color.r * 255).round();
-    final newG = (color.g * 255).round();
-    final newB = (color.b * 255).round();
-    final newA = (color.a * 255).round();
-
-    for (int i = 0; i < numColorRecords; i++) {
-      final colorOffset = absoluteOffset + i * 4;
-      if (colorOffset + 4 > fontBytes.length) break;
-
-      fontBytes[colorOffset] = newB;
-      fontBytes[colorOffset + 1] = newG;
-      fontBytes[colorOffset + 2] = newR;
-      fontBytes[colorOffset + 3] = newA;
-    }
-
-    return fontBytes;
-  }
-
-  /// Recolors Ayah number medallion entries in the font to match Medina Mushaf ornamentation.
-  static Uint8List _modifyCpalAyahNumberColor(
-    Uint8List fontBytes, {
-    required Color rimColor,
-    Color? accentColor,
-    Color fillColor = const Color(0x00000000),
-  }) {
-    if (fontBytes.length < 12) return fontBytes;
-
-    final bd = ByteData.view(
-      fontBytes.buffer,
-      fontBytes.offsetInBytes,
-      fontBytes.lengthInBytes,
-    );
-    final numTables = bd.getUint16(4);
-    int? cpalOffset;
-    int? cpalLength;
-    const cpalTag = 0x4350414C;
-
-    for (int i = 0; i < numTables; i++) {
-      final recordOffset = 12 + i * 16;
-      if (recordOffset + 16 > fontBytes.length) break;
-      final tag = bd.getUint32(recordOffset);
-      if (tag == cpalTag) {
-        cpalOffset = bd.getUint32(recordOffset + 8);
-        cpalLength = bd.getUint32(recordOffset + 12);
-        break;
-      }
-    }
-
-    if (cpalOffset == null || cpalLength == null) return fontBytes;
-    if (cpalOffset + cpalLength > fontBytes.length) return fontBytes;
-    if (cpalOffset + 12 > fontBytes.length) return fontBytes;
-
-    final numPaletteEntries = bd.getUint16(cpalOffset + 2);
-    final numPalettes = bd.getUint16(cpalOffset + 4);
-    final colorRecordsArrayOffset = bd.getUint32(cpalOffset + 8);
-    final absoluteOffset = cpalOffset + colorRecordsArrayOffset;
-
-    final actualAccent = accentColor ?? rimColor;
-
-    final rimR = (rimColor.r * 255).round();
-    final rimG = (rimColor.g * 255).round();
-    final rimB = (rimColor.b * 255).round();
-    final rimA = (rimColor.a * 255).round();
-
-    final accR = (actualAccent.r * 255).round();
-    final accG = (actualAccent.g * 255).round();
-    final accB = (actualAccent.b * 255).round();
-    final accA = (actualAccent.a * 255).round();
-
-    final fillR = (fillColor.r * 255).round();
-    final fillG = (fillColor.g * 255).round();
-    final fillB = (fillColor.b * 255).round();
-    final fillA = (fillColor.a * 255).round();
-
-    void setColor(int recordIndex, int r, int g, int b, int a) {
-      final offset = absoluteOffset + recordIndex * 4;
-      if (offset + 4 <= fontBytes.length) {
-        fontBytes[offset] = b;
-        fontBytes[offset + 1] = g;
-        fontBytes[offset + 2] = r;
-        fontBytes[offset + 3] = a;
-      }
-    }
-
-    for (int p = 0; p < numPalettes; p++) {
-      final baseIdx = p * numPaletteEntries;
-      if (numPaletteEntries >= 14) {
-        // Index 10: accent dots
-        setColor(baseIdx + 10, accR, accG, accB, accA);
-        // Index 11: outer ornaments / floral tips
-        setColor(baseIdx + 11, accR, accG, accB, accA);
-        // Index 12: inner medallion background fill
-        setColor(baseIdx + 12, fillR, fillG, fillB, fillA);
-        // Index 13: outer circle rim and Arabic numeral
-        setColor(baseIdx + 13, rimR, rimG, rimB, rimA);
-      }
-    }
-
-    return fontBytes;
-  }
-
   /// Clears the in-memory and on-disk cache for all loaded fonts.
   static Future<void> clearCache() async {
     _generation++;
@@ -849,4 +638,225 @@ class QdkFontLoader {
     _loadedPages.clear();
     _loadingTasks.clear();
   }
+
+  /// Optional test hook to override font loading behavior in tests.
+  @visibleForTesting
+  static Future<void> Function(int pageNumber)? debugLoadOverride;
+
+  /// Marks [pages] as loaded in memory for unit/widget tests.
+  @visibleForTesting
+  static void debugMarkPagesLoaded(Iterable<int> pages) {
+    _loadedPages.addAll(pages);
+  }
+
+  /// Resets in-memory loaded pages and test overrides.
+  @visibleForTesting
+  static void debugReset() {
+    _loadedPages.clear();
+    _loadingTasks.clear();
+    debugLoadOverride = null;
+  }
+}
+
+class _PreparedFontVariants {
+  final TransferableTypedData lightTajweed;
+  final TransferableTypedData darkTajweed;
+  final TransferableTypedData noTajweedLight;
+  final TransferableTypedData noTajweedDark;
+  final TransferableTypedData red;
+  final bool savedToDisk;
+
+  const _PreparedFontVariants({
+    required this.lightTajweed,
+    required this.darkTajweed,
+    required this.noTajweedLight,
+    required this.noTajweedDark,
+    required this.red,
+    this.savedToDisk = false,
+  });
+}
+
+_PreparedFontVariants? _prepareVariantsFromDiskFile(
+  String fontPath,
+  int lightArgb,
+  int darkArgb,
+) {
+  final file = File(fontPath);
+  if (!file.existsSync() || file.lengthSync() <= 1000) {
+    return null;
+  }
+  final fontBytes = file.readAsBytesSync();
+  return _buildFontVariants(fontBytes, lightArgb, darkArgb);
+}
+
+_PreparedFontVariants _decompressSaveAndPrepareVariants(
+  Uint8List gzipBytes,
+  String fontPath,
+  int lightArgb,
+  int darkArgb,
+) {
+  final decompressed = const GZipDecoder().decodeBytes(gzipBytes);
+  final fontBytes = Uint8List.fromList(decompressed);
+
+  final file = File(fontPath);
+  final tempFile = File('$fontPath.part');
+  tempFile.parent.createSync(recursive: true);
+  tempFile.writeAsBytesSync(fontBytes, flush: true);
+  if (file.existsSync()) {
+    try {
+      file.deleteSync();
+    } catch (_) {}
+  }
+  tempFile.renameSync(fontPath);
+
+  return _buildFontVariants(fontBytes, lightArgb, darkArgb, savedToDisk: true);
+}
+
+_PreparedFontVariants _decompressAndPrepareVariants(
+  Uint8List gzipBytes,
+  int lightArgb,
+  int darkArgb,
+) {
+  final decompressed = const GZipDecoder().decodeBytes(gzipBytes);
+  final fontBytes = Uint8List.fromList(decompressed);
+  return _buildFontVariants(fontBytes, lightArgb, darkArgb);
+}
+
+_PreparedFontVariants _buildFontVariants(
+  Uint8List fontBytes,
+  int lightArgb,
+  int darkArgb, {
+  bool savedToDisk = false,
+}) {
+  final lightTajweed = _recolorCpalMedallionBytes(
+    Uint8List.fromList(fontBytes),
+    lightArgb,
+  );
+
+  var darkTajweed = _recolorCpalBaseBytes(
+    Uint8List.fromList(fontBytes),
+    0xFFFFFFFF,
+  );
+  darkTajweed = _recolorCpalMedallionBytes(darkTajweed, darkArgb);
+
+  var noTajweedLight = _recolorCpalAllBytes(
+    Uint8List.fromList(fontBytes),
+    0xFF000000,
+  );
+  noTajweedLight = _recolorCpalMedallionBytes(noTajweedLight, lightArgb);
+
+  var noTajweedDark = _recolorCpalAllBytes(
+    Uint8List.fromList(fontBytes),
+    0xFFFFFFFF,
+  );
+  noTajweedDark = _recolorCpalMedallionBytes(noTajweedDark, darkArgb);
+
+  final red = _recolorCpalAllBytes(
+    Uint8List.fromList(fontBytes),
+    0xFFFF0000,
+  );
+
+  return _PreparedFontVariants(
+    lightTajweed: TransferableTypedData.fromList([lightTajweed]),
+    darkTajweed: TransferableTypedData.fromList([darkTajweed]),
+    noTajweedLight: TransferableTypedData.fromList([noTajweedLight]),
+    noTajweedDark: TransferableTypedData.fromList([noTajweedDark]),
+    red: TransferableTypedData.fromList([red]),
+    savedToDisk: savedToDisk,
+  );
+}
+
+({int offset, int length, int numPalettes, int numEntries, int numRecords, int recordsOffset})?
+_readCpalHeader(Uint8List fontBytes) {
+  if (fontBytes.length < 12) return null;
+
+  final bd = ByteData.view(
+    fontBytes.buffer,
+    fontBytes.offsetInBytes,
+    fontBytes.lengthInBytes,
+  );
+  final numTables = bd.getUint16(4);
+  int? cpalOffset;
+  int? cpalLength;
+  const cpalTag = 0x4350414C;
+
+  for (int i = 0; i < numTables; i++) {
+    final recordOffset = 12 + i * 16;
+    if (recordOffset + 16 > fontBytes.length) break;
+    if (bd.getUint32(recordOffset) == cpalTag) {
+      cpalOffset = bd.getUint32(recordOffset + 8);
+      cpalLength = bd.getUint32(recordOffset + 12);
+      break;
+    }
+  }
+
+  if (cpalOffset == null || cpalLength == null) return null;
+  if (cpalOffset + cpalLength > fontBytes.length) return null;
+  if (cpalOffset + 12 > fontBytes.length) return null;
+
+  return (
+    offset: cpalOffset,
+    length: cpalLength,
+    numEntries: bd.getUint16(cpalOffset + 2),
+    numPalettes: bd.getUint16(cpalOffset + 4),
+    numRecords: bd.getUint16(cpalOffset + 6),
+    recordsOffset: cpalOffset + bd.getUint32(cpalOffset + 8),
+  );
+}
+
+void _writeCpalBgra(Uint8List fontBytes, int offset, int argb) {
+  if (offset + 4 > fontBytes.length) return;
+  fontBytes[offset] = argb & 0xFF;
+  fontBytes[offset + 1] = (argb >> 8) & 0xFF;
+  fontBytes[offset + 2] = (argb >> 16) & 0xFF;
+  fontBytes[offset + 3] = (argb >> 24) & 0xFF;
+}
+
+Uint8List _recolorCpalBaseBytes(Uint8List fontBytes, int newBaseArgb) {
+  final info = _readCpalHeader(fontBytes);
+  if (info == null) return fontBytes;
+
+  for (int i = 0; i < info.numRecords; i++) {
+    final colorOffset = info.recordsOffset + i * 4;
+    if (colorOffset + 4 > fontBytes.length) break;
+
+    final b = fontBytes[colorOffset];
+    final g = fontBytes[colorOffset + 1];
+    final r = fontBytes[colorOffset + 2];
+    final a = fontBytes[colorOffset + 3];
+
+    if (r <= 30 && g <= 30 && b <= 30 && a >= 200) {
+      _writeCpalBgra(fontBytes, colorOffset, newBaseArgb);
+    }
+  }
+
+  return fontBytes;
+}
+
+Uint8List _recolorCpalAllBytes(Uint8List fontBytes, int argb) {
+  final info = _readCpalHeader(fontBytes);
+  if (info == null) return fontBytes;
+
+  for (int i = 0; i < info.numRecords; i++) {
+    final colorOffset = info.recordsOffset + i * 4;
+    if (colorOffset + 4 > fontBytes.length) break;
+    _writeCpalBgra(fontBytes, colorOffset, argb);
+  }
+
+  return fontBytes;
+}
+
+Uint8List _recolorCpalMedallionBytes(Uint8List fontBytes, int argb) {
+  final info = _readCpalHeader(fontBytes);
+  if (info == null || info.numEntries < 14) return fontBytes;
+
+  for (int p = 0; p < info.numPalettes; p++) {
+    final baseIdx = p * info.numEntries;
+    _writeCpalBgra(fontBytes, info.recordsOffset + (baseIdx + 10) * 4, argb);
+    _writeCpalBgra(fontBytes, info.recordsOffset + (baseIdx + 11) * 4, argb);
+    _writeCpalBgra(fontBytes, info.recordsOffset + (baseIdx + 12) * 4, 0x00000000);
+    _writeCpalBgra(fontBytes, info.recordsOffset + (baseIdx + 13) * 4, argb);
+  }
+
+  return fontBytes;
 }

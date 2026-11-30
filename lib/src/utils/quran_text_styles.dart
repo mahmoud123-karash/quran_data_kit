@@ -44,6 +44,7 @@ class QuranTextStyles {
     Color? color,
     double fontSize = 23.55,
     double? height,
+    FontWeight? fontWeight,
   }) {
     return TextStyle(
       fontFamily: 'hafs',
@@ -51,6 +52,7 @@ class QuranTextStyles {
       color: color,
       fontSize: fontSize,
       height: height,
+      fontWeight: fontWeight,
     );
   }
 

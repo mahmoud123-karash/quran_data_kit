@@ -68,85 +68,123 @@ List<ParsedAyahData> parseLine(
   final result = <ParsedAyahData>[];
 
   for (final ayah in line.ayahs.toList().reversed) {
-    final ayaText = ayah.ayah.replaceAll('\n', ' ').trim();
-    final logicalWords =
-        ayaText.split(_wordSplitRegex).where((w) {
-          return w.isNotEmpty && !_digitsRegex.hasMatch(w);
-        }).toList();
-
-    final rawQcf = ayah.qcfData.replaceAll('\n', '').trimRight();
-    final glyph = getAyaNoQCF(ayah.surahNumber, ayah.ayahNumber);
-    final hasGlyph = rawQcf.endsWith(glyph);
-    final cleanQcf =
-        hasGlyph ? rawQcf.substring(0, rawQcf.length - glyph.length) : rawQcf;
-
     final ayahKey = '${ayah.surahNumber}-${ayah.ayahNumber}';
-    int currentWordIndex = startingWordIndices?[ayahKey] ?? 0;
+    final startWordIdx = startingWordIndices?[ayahKey] ?? 0;
+    result.add(parseAyah(ayah, startingWordIndex: startWordIdx));
+  }
+  return result;
+}
 
-    final wordsData = <ParsedWordData>[];
-    int qcfCharIndex = 0;
+/// Parses an entire [Ayah] into a structured representation of tokens,
+/// supporting QCF glyph mapping, word-level indexes, and ornate end glyph.
+ParsedAyahData parseAyah(Ayah ayah, {int startingWordIndex = 0}) {
+  final ayaText = ayah.ayah.replaceAll('\n', ' ').trim();
+  final logicalWords =
+      ayaText.split(_wordSplitRegex).where((w) {
+        return w.isNotEmpty && !_digitsRegex.hasMatch(w);
+      }).toList();
 
-    for (int i = 0; i < logicalWords.length; i++) {
-      final logicalWord = logicalWords[i];
-      final symbolCount = _symbolRegex.allMatches(logicalWord).length;
-      final glyphsNeeded = 1 + symbolCount;
+  final rawQcf = ayah.qcfData.replaceAll('\n', '').trimRight();
+  final glyph = getAyaNoQCF(ayah.surahNumber, ayah.ayahNumber);
+  final hasGlyph = rawQcf.endsWith(glyph);
+  final cleanQcf =
+      hasGlyph ? rawQcf.substring(0, rawQcf.length - glyph.length) : rawQcf;
 
-      for (int k = 0; k < glyphsNeeded; k++) {
-        while (qcfCharIndex < cleanQcf.length &&
-            (cleanQcf[qcfCharIndex] == ' ' ||
-                cleanQcf[qcfCharIndex] == '\u200B')) {
-          wordsData.add(
-            ParsedWordData(text: cleanQcf[qcfCharIndex], isSpace: true),
-          );
-          qcfCharIndex++;
-        }
-        if (qcfCharIndex >= cleanQcf.length) break;
+  int currentWordIndex = startingWordIndex;
+  final wordsData = <ParsedWordData>[];
+  int qcfCharIndex = 0;
 
-        final char = cleanQcf[qcfCharIndex];
-        bool isSymbol = false;
+  for (int i = 0; i < logicalWords.length; i++) {
+    final logicalWord = logicalWords[i];
+    final symbolCount = _symbolRegex.allMatches(logicalWord).length;
+    final glyphsNeeded = 1 + symbolCount;
 
-        if (logicalWord.startsWith('۞') || logicalWord.startsWith('۩')) {
-          isSymbol = (k == 0);
-        } else {
-          isSymbol = (k > 0);
-        }
-
+    for (int k = 0; k < glyphsNeeded; k++) {
+      while (qcfCharIndex < cleanQcf.length &&
+          (cleanQcf[qcfCharIndex] == ' ' ||
+              cleanQcf[qcfCharIndex] == '\u200B')) {
         wordsData.add(
-          ParsedWordData(
-            text: char,
-            wordIndex: currentWordIndex,
-            logicalWord: logicalWord,
-            isSymbol: isSymbol,
-          ),
+          ParsedWordData(text: cleanQcf[qcfCharIndex], isSpace: true),
         );
         qcfCharIndex++;
       }
-      currentWordIndex++;
-    }
+      if (qcfCharIndex >= cleanQcf.length) break;
 
-    while (qcfCharIndex < cleanQcf.length) {
+      final char = cleanQcf[qcfCharIndex];
+      bool isSymbol = false;
+
+      if (logicalWord.startsWith('۞') || logicalWord.startsWith('۩')) {
+        isSymbol = (k == 0);
+      } else {
+        isSymbol = (k > 0);
+      }
+
       wordsData.add(
         ParsedWordData(
-          text: cleanQcf[qcfCharIndex],
-          isSpace:
-              cleanQcf[qcfCharIndex] == ' ' ||
-              cleanQcf[qcfCharIndex] == '\u200B',
-          isSymbol: true,
+          text: char,
+          wordIndex: currentWordIndex,
+          logicalWord: logicalWord,
+          isSymbol: isSymbol,
         ),
       );
       qcfCharIndex++;
     }
+    currentWordIndex++;
+  }
 
-    result.add(
-      ParsedAyahData(
-        surahNumber: ayah.surahNumber,
-        ayahNumber: ayah.ayahNumber,
-        words: wordsData,
-        glyph: hasGlyph ? glyph : null,
+  while (qcfCharIndex < cleanQcf.length) {
+    wordsData.add(
+      ParsedWordData(
+        text: cleanQcf[qcfCharIndex],
+        isSpace:
+            cleanQcf[qcfCharIndex] == ' ' ||
+            cleanQcf[qcfCharIndex] == '\u200B',
+        isSymbol: true,
       ),
     );
+    qcfCharIndex++;
   }
-  return result;
+
+  return ParsedAyahData(
+    surahNumber: ayah.surahNumber,
+    ayahNumber: ayah.ayahNumber,
+    words: wordsData,
+    glyph: hasGlyph ? glyph : null,
+  );
+}
+
+/// Caches parsed Ayah results so repeated rendering in List Mode reuses the same
+/// structured output without re-parsing the underlying data.
+class ParsedAyahCache {
+  ParsedAyahCache._();
+
+  /// Singleton instance of the parsed Ayah cache.
+  static final ParsedAyahCache instance = ParsedAyahCache._();
+
+  final Map<int, ParsedAyahData> _cache = {};
+
+  /// Returns a cached parse result when available; otherwise it parses the Ayah
+  /// and stores the result for future reuse.
+  ParsedAyahData getOrParse(Ayah ayah) {
+    final cached = _cache[ayah.id];
+    if (cached != null) return cached;
+
+    final parsed = parseAyah(ayah);
+    _cache[ayah.id] = parsed;
+    return parsed;
+  }
+
+  /// Clears the cache. Intended primarily for debugging and testing.
+  @visibleForTestingOnly
+  void debugClear() => _cache.clear();
+}
+
+class _CachedLineEntry {
+  final Line line;
+  final Map<String, int>? startingWordIndices;
+  final List<ParsedAyahData> parsed;
+
+  const _CachedLineEntry(this.line, this.startingWordIndices, this.parsed);
 }
 
 /// Caches parsed line results so repeated page rendering can reuse the same
@@ -157,6 +195,7 @@ class ParsedLineCache {
   /// Singleton instance of the parsed-line cache.
   static final ParsedLineCache instance = ParsedLineCache._();
 
+  final Map<int, Map<int, _CachedLineEntry>> _fastCache = {};
   final Map<String, List<ParsedAyahData>> _cache = {};
 
   /// Returns a cached parse result when available; otherwise it parses the line
@@ -167,6 +206,24 @@ class ParsedLineCache {
     Line line,
     Map<String, int>? startingWordIndices,
   ) {
+    final pageMap = _fastCache[pageIndex];
+    final fastEntry = pageMap?[lineIndex];
+    if (fastEntry != null &&
+        identical(fastEntry.line, line) &&
+        identical(fastEntry.startingWordIndices, startingWordIndices)) {
+      return fastEntry.parsed;
+    }
+
+    if (fastEntry == null) {
+      final parsed = parseLine(line, startingWordIndices);
+      _fastCache.putIfAbsent(pageIndex, () => {})[lineIndex] = _CachedLineEntry(
+        line,
+        startingWordIndices,
+        parsed,
+      );
+      return parsed;
+    }
+
     final indicesHash =
         startingWordIndices?.entries
             .map((e) => '${e.key}=${e.value}')
@@ -184,7 +241,10 @@ class ParsedLineCache {
 
   /// Clears the cache. Intended primarily for debugging and testing.
   @visibleForTestingOnly
-  void debugClear() => _cache.clear();
+  void debugClear() {
+    _fastCache.clear();
+    _cache.clear();
+  }
 }
 
 /// Marker type used to indicate that a declaration is intended for testing only.

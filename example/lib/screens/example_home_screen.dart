@@ -19,6 +19,8 @@ class ExampleHomeScreen extends StatefulWidget {
 class _ExampleHomeScreenState extends State<ExampleHomeScreen> {
   int _selectedIndex = 0;
   final PageController _mushafPageController = PageController(initialPage: 0);
+  final GlobalKey<MushafReaderTabState> _readerTabKey =
+      GlobalKey<MushafReaderTabState>();
 
   @override
   void dispose() {
@@ -34,13 +36,30 @@ class _ExampleHomeScreenState extends State<ExampleHomeScreen> {
     }
   }
 
+  void _navigateToAyah(int surah, int ayah, int pageNumber) {
+    setState(() => _selectedIndex = 0);
+    _readerTabKey.currentState?.navigateToAyah(
+      surah,
+      ayah,
+      pageNumber: pageNumber,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final bool isDark = widget.themeMode == ThemeMode.dark;
 
     final screens = [
-      MushafReaderTab(pageController: _mushafPageController, isDark: isDark),
-      QuranMetadataTab(isDark: isDark, onNavigateToPage: _navigateToMushafPage),
+      MushafReaderTab(
+        key: _readerTabKey,
+        pageController: _mushafPageController,
+        isDark: isDark,
+      ),
+      QuranMetadataTab(
+        isDark: isDark,
+        onNavigateToPage: _navigateToMushafPage,
+        onNavigateToAyah: _navigateToAyah,
+      ),
     ];
 
     return Scaffold(

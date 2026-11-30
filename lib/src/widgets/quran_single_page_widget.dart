@@ -2,7 +2,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:quran_data_kit/quran_data_kit.dart';
 
 import 'quran_line.dart';
+import 'quran_page/ayah_span_builder.dart';
 import 'quran_page/highlight_index.dart';
+import 'quran_page/page_font_mixin.dart';
 import 'quran_page/parsed_quran_data.dart';
 
 /// Renders a single page of the Quran, including Surah headers, Basmallah,
@@ -152,17 +154,30 @@ class QuranSinglePageWidget extends StatefulWidget {
   State<QuranSinglePageWidget> createState() => _QuranSinglePageWidgetState();
 }
 
-class _QuranSinglePageWidgetState extends State<QuranSinglePageWidget> {
+class _QuranSinglePageWidgetState extends State<QuranSinglePageWidget>
+    with PageFontLoaderMixin<QuranSinglePageWidget> {
   static const int _standardLinesPerPage = 15;
 
   final Map<int, GlobalKey> _lineKeys = {};
-  bool _fontReady = false;
-  bool _fontError = false;
+  final Map<int, GlobalKey<QuranLineState>> _quranLineKeys = {};
+
+  @override
+  int get fontPageIndex => widget.pageIndex;
+
+  @override
+  bool get isPageDark => widget.isDark;
+
+  @override
+  Widget? get pageLoadingBuilder => widget.loadingBuilder;
+
+  @override
+  Widget Function(int pageIndex, VoidCallback onRetry)? get pageErrorBuilder =>
+      widget.errorBuilder;
 
   @override
   void initState() {
     super.initState();
-    _checkFont();
+    checkPageFont();
   }
 
   @override
@@ -170,7 +185,8 @@ class _QuranSinglePageWidgetState extends State<QuranSinglePageWidget> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.pageIndex != widget.pageIndex) {
       _lineKeys.clear();
-      _checkFont();
+      _quranLineKeys.clear();
+      checkPageFont();
     }
   }
 
@@ -226,41 +242,10 @@ class _QuranSinglePageWidgetState extends State<QuranSinglePageWidget> {
     );
   }
 
-  void _checkFont() {
-    if (QdkFontLoader.isFontLoaded(widget.pageIndex)) {
-      _fontReady = true;
-      _fontError = false;
-      return;
-    }
-
-    _fontReady = false;
-    _fontError = false;
-
-    QdkFontLoader.ensureFontLoaded(widget.pageIndex)
-        .then((_) {
-          if (mounted) {
-            setState(() {
-              _fontReady = true;
-              _fontError = false;
-            });
-          }
-        })
-        .catchError((_) {
-          if (mounted) {
-            setState(() {
-              _fontError = true;
-            });
-          }
-        });
-  }
-
   @override
   Widget build(BuildContext context) {
-    if (!_fontReady) {
-      if (_fontError) {
-        return _buildErrorState();
-      }
-      return _buildLoadingState();
+    if (!isPageFontReady) {
+      return buildPageFontFallback();
     }
 
     final orientation = MediaQuery.of(context).orientation;
@@ -283,49 +268,21 @@ class _QuranSinglePageWidgetState extends State<QuranSinglePageWidget> {
     );
   }
 
-  Widget _buildLoadingState() {
-    if (widget.loadingBuilder != null) {
-      return widget.loadingBuilder!;
-    }
-    return LoadingPageWidget(
-      pageIndex: widget.pageIndex,
-      isDark: widget.isDark,
-    );
-  }
-
-  Widget _buildErrorState() {
-    if (widget.errorBuilder != null) {
-      return widget.errorBuilder!(widget.pageIndex, () {
-        setState(() => _fontError = false);
-        _checkFont();
-      });
-    }
-
-    return ErrorLoadPageWidget(
-      pageIndex: widget.pageIndex,
-      isDark: widget.isDark,
-      onError: () {
-        setState(() => _fontError = false);
-        _checkFont();
-      },
-    );
-  }
-
   Widget _buildSurahHeaderWidget(
     BuildContext context,
     int surahNumber,
     bool shouldFit,
   ) {
-    final Widget header =
-        widget.surahHeaderBuilder?.call(context, surahNumber) ??
-        SurahHeaderWidget(
-          surahNumber: surahNumber,
-          isDark: widget.isDark,
-          color: widget.surahHeaderColor,
-          lightBannerColor: widget.surahHeaderLightColor,
-          darkBannerColor: widget.surahHeaderDarkColor,
-          textColor: widget.surahHeaderTextColor,
-        );
+    final Widget header = buildSurahBannerWidget(
+      context: context,
+      surahNumber: surahNumber,
+      isDark: widget.isDark,
+      surahHeaderBuilder: widget.surahHeaderBuilder,
+      surahHeaderColor: widget.surahHeaderColor,
+      surahHeaderLightColor: widget.surahHeaderLightColor,
+      surahHeaderDarkColor: widget.surahHeaderDarkColor,
+      surahHeaderTextColor: widget.surahHeaderTextColor,
+    );
     return shouldFit ? Expanded(child: Center(child: header)) : header;
   }
 
@@ -334,13 +291,13 @@ class _QuranSinglePageWidgetState extends State<QuranSinglePageWidget> {
     int surahNumber,
     bool shouldFit,
   ) {
-    final Widget basmallah =
-        widget.basmallahBuilder?.call(context, surahNumber) ??
-        BasmallahWidget(
-          surahNumber,
-          isDark: widget.isDark,
-          color: widget.basmallahColor,
-        );
+    final Widget basmallah = buildBasmallahBannerWidget(
+      context: context,
+      surahNumber: surahNumber,
+      isDark: widget.isDark,
+      basmallahBuilder: widget.basmallahBuilder,
+      basmallahColor: widget.basmallahColor,
+    );
     return shouldFit ? Expanded(child: Center(child: basmallah)) : basmallah;
   }
 
@@ -355,12 +312,7 @@ class _QuranSinglePageWidgetState extends State<QuranSinglePageWidget> {
     final List<Widget> children = [];
 
     if (widget.pageHeaderBuilder != null) {
-      children.add(
-        Padding(
-          padding: const EdgeInsets.only(bottom: 10.0),
-          child: widget.pageHeaderBuilder!(context, widget.pageIndex),
-        ),
-      );
+      children.add(widget.pageHeaderBuilder!(context, widget.pageIndex));
     }
 
     final List<Widget> flexChildren = [];
@@ -398,12 +350,13 @@ class _QuranSinglePageWidgetState extends State<QuranSinglePageWidget> {
       final wrappedLine = KeyedSubtree(key: lineKey, child: lineWidget);
 
       flexChildren.add(
-        shouldFit
-            ? Expanded(child: Center(child: wrappedLine))
-            : Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8.0),
-              child: wrappedLine,
-            ),
+        _buildInteractiveLineSlot(
+          lineIndex: i,
+          lineWidget: wrappedLine,
+          shouldFit: shouldFit,
+          unscaledPadding: const EdgeInsets.symmetric(vertical: 8.0),
+          fitContent: Center(child: wrappedLine),
+        ),
       );
     }
 
@@ -427,12 +380,7 @@ class _QuranSinglePageWidgetState extends State<QuranSinglePageWidget> {
     }
 
     if (widget.pageFooterBuilder != null) {
-      children.add(
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 4),
-          child: widget.pageFooterBuilder!(context, widget.pageIndex),
-        ),
-      );
+      children.add(widget.pageFooterBuilder!(context, widget.pageIndex));
     }
 
     return _wrapPageContent(
@@ -454,12 +402,7 @@ class _QuranSinglePageWidgetState extends State<QuranSinglePageWidget> {
     final List<Widget> children = [];
 
     if (widget.pageHeaderBuilder != null) {
-      children.add(
-        Padding(
-          padding: const EdgeInsets.only(bottom: 10.0),
-          child: widget.pageHeaderBuilder!(context, widget.pageIndex),
-        ),
-      );
+      children.add(widget.pageHeaderBuilder!(context, widget.pageIndex));
     }
 
     for (int lineIdx = 0; lineIdx < widget.page.lines.length; lineIdx++) {
@@ -518,12 +461,12 @@ class _QuranSinglePageWidgetState extends State<QuranSinglePageWidget> {
       lineWidget = KeyedSubtree(key: lineKey, child: lineWidget);
 
       children.add(
-        shouldFit
-            ? Expanded(child: lineWidget)
-            : Padding(
-              padding: const EdgeInsets.only(bottom: 8.0),
-              child: lineWidget,
-            ),
+        _buildInteractiveLineSlot(
+          lineIndex: lineIdx,
+          lineWidget: lineWidget,
+          shouldFit: shouldFit,
+          unscaledPadding: const EdgeInsets.only(bottom: 8.0),
+        ),
       );
     }
 
@@ -535,12 +478,7 @@ class _QuranSinglePageWidgetState extends State<QuranSinglePageWidget> {
     }
 
     if (widget.pageFooterBuilder != null) {
-      children.add(
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 4),
-          child: widget.pageFooterBuilder!(context, widget.pageIndex),
-        ),
-      );
+      children.add(widget.pageFooterBuilder!(context, widget.pageIndex));
     }
 
     return _wrapPageContent(
@@ -577,6 +515,42 @@ class _QuranSinglePageWidgetState extends State<QuranSinglePageWidget> {
         );
   }
 
+  /// Wraps a line slot (including any flex spacing, centering margins, and
+  /// vertical padding between lines) so long-pressing empty padding triggers
+  /// [QuranSinglePageWidget.onLongPress] for the resolved Ayah on that line.
+  Widget _buildInteractiveLineSlot({
+    required int lineIndex,
+    required Widget lineWidget,
+    required bool shouldFit,
+    required EdgeInsetsGeometry unscaledPadding,
+    Widget? fitContent,
+  }) {
+    final Widget slotContent =
+        shouldFit
+            ? (fitContent ?? lineWidget)
+            : Padding(padding: unscaledPadding, child: lineWidget);
+
+    final Widget interactiveSlot =
+        widget.onLongPress == null
+            ? slotContent
+            : GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onLongPressStart: (details) {
+                final ayahData = _quranLineKeys[lineIndex]?.currentState
+                    ?.resolveAyahAtGlobalPosition(details.globalPosition);
+                if (ayahData == null) return;
+                _handleVerseLongPress(
+                  ayahData.surahNumber,
+                  ayahData.ayahNumber,
+                  details,
+                );
+              },
+              child: slotContent,
+            );
+
+    return shouldFit ? Expanded(child: interactiveSlot) : interactiveSlot;
+  }
+
   /// Builds an individual line of Quranic text with responsive font sizing and QCF styling.
   Widget _buildQuranLine(
     Line line,
@@ -609,17 +583,20 @@ class _QuranSinglePageWidgetState extends State<QuranSinglePageWidget> {
     }
 
     final TextStyle fixedStyle = baseStyle.copyWith(fontSize: fontSize);
+    final lineStateKey = _quranLineKeys.putIfAbsent(
+      lineIndex,
+      () => GlobalKey<QuranLineState>(),
+    );
 
     return QuranLine(
+      key: lineStateKey,
       parsedAyahs: parsedAyahs,
       pageNumber: widget.pageIndex,
       wordHighlightIndex: widget.wordHighlightIndex,
       bookmarkIndex: widget.bookmarkIndex,
       onWordTap: widget.onWordTap,
       boxFit: boxFit,
-      onLongPress: (surahNumber, verseNumber, details) {
-        _handleVerseLongPress(surahNumber, verseNumber, details);
-      },
+      onLongPress: null,
       ayahStyle: fixedStyle,
       isTajweed: widget.isTajweed,
       isDark: widget.isDark,

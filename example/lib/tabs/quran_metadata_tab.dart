@@ -5,11 +5,13 @@ import 'package:quran_data_kit/quran_data_kit.dart';
 class QuranMetadataTab extends StatefulWidget {
   final bool isDark;
   final ValueChanged<int> onNavigateToPage;
+  final void Function(int surah, int ayah, int page)? onNavigateToAyah;
 
   const QuranMetadataTab({
     super.key,
     required this.isDark,
     required this.onNavigateToPage,
+    this.onNavigateToAyah,
   });
 
   @override
@@ -51,6 +53,14 @@ class _QuranMetadataTabState extends State<QuranMetadataTab> {
     }
   }
 
+  void _openAyah(int surah, int ayah, int page) {
+    if (widget.onNavigateToAyah != null) {
+      widget.onNavigateToAyah!(surah, ayah, page);
+    } else {
+      widget.onNavigateToPage(page);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListView(
@@ -61,11 +71,9 @@ class _QuranMetadataTabState extends State<QuranMetadataTab> {
             randomVerse: _randomVerse!,
             onRefresh: _generateRandomVerse,
             onReadInMushaf: () {
-              final page = getPageNumber(
-                _randomVerse!.surahNumber,
-                _randomVerse!.verseNumber,
-              );
-              widget.onNavigateToPage(page);
+              final surah = _randomVerse!.surahNumber;
+              final ayah = _randomVerse!.verseNumber;
+              _openAyah(surah, ayah, getPageNumber(surah, ayah));
             },
           ),
         const SizedBox(height: 16),
@@ -100,10 +108,10 @@ class _QuranMetadataTabState extends State<QuranMetadataTab> {
               child: ListTile(
                 title: Text(text, textAlign: TextAlign.right),
                 subtitle: Text(
-                  'Surah ${getSurahName(surah)} (${getSurahNameArabic(surah)}) • Ayah $ayah • Page $page',
+                  'Surah ${getSurahTransliteratedName(surah)} (${getSurahNameArabic(surah)}) • Ayah $ayah • Page $page',
                 ),
                 trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 14),
-                onTap: () => widget.onNavigateToPage(page),
+                onTap: () => _openAyah(surah, ayah, page),
               ),
             );
           })),
@@ -150,7 +158,7 @@ class _RandomVerseCard extends StatelessWidget {
             ),
             const Divider(),
             Text(
-              'Surah ${getSurahName(randomVerse.surahNumber)} : ${randomVerse.verseNumber}',
+              'Surah ${getSurahTransliteratedName(randomVerse.surahNumber)} : ${randomVerse.verseNumber}',
               style: const TextStyle(fontWeight: FontWeight.w600),
             ),
             const SizedBox(height: 8),
