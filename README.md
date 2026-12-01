@@ -45,7 +45,7 @@ Add `quran_data_kit` to your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  quran_data_kit: ^1.1.0
+  quran_data_kit: ^1.1.1
 ```
 
 Then run:

@@ -321,7 +321,7 @@ class _QuranSinglePageWidgetState extends State<QuranSinglePageWidget>
       final int firstSurah = widget.page.ayahs[0].surahNumber;
       flexChildren.add(_buildSurahHeaderWidget(context, firstSurah, shouldFit));
 
-      final double spacing = widget.surahHeaderBottomPadding ?? 16.0;
+      final spacing = widget.surahHeaderBottomPadding ?? 5.0;
       if (spacing > 0) {
         flexChildren.add(SizedBox(height: spacing));
       }
@@ -334,8 +334,8 @@ class _QuranSinglePageWidgetState extends State<QuranSinglePageWidget>
     for (int i = 0; i < widget.page.lines.length; i++) {
       final line = widget.page.lines[i];
 
-      const bool isCentered = true;
-      final BoxFit fit = BoxFit.scaleDown;
+      const isCentered = true;
+      final fit = BoxFit.scaleDown;
 
       final lineKey = _lineKeys.putIfAbsent(i, () => GlobalKey());
       final lineWidget = _buildQuranLine(
@@ -421,7 +421,7 @@ class _QuranSinglePageWidgetState extends State<QuranSinglePageWidget>
         final int surahNumber = line.ayahs[0].surahNumber;
         children.add(_buildSurahHeaderWidget(context, surahNumber, shouldFit));
 
-        final double spacing = widget.surahHeaderBottomPadding ?? 12.0;
+        final spacing = widget.surahHeaderBottomPadding ?? 5.0;
         if (spacing > 0) {
           children.add(SizedBox(height: spacing));
         }
@@ -431,8 +431,8 @@ class _QuranSinglePageWidgetState extends State<QuranSinglePageWidget>
         }
       }
 
-      final bool isCentered = line.ayahs.isNotEmpty && line.ayahs.last.centered;
-      final BoxFit fit =
+      final isCentered = line.ayahs.isNotEmpty && line.ayahs.last.centered;
+      final fit =
           isCentered
               ? BoxFit.scaleDown
               : (shouldFit ? BoxFit.contain : BoxFit.fitWidth);

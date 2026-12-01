@@ -1,3 +1,10 @@
+## 1.1.1
+
+- **Madinah Mushaf Line Alignment (`qcfData`)**:
+  - Refined `qcfData` `\n` line breaks across 11 Ayahs to match the 15-line Madinah Mushaf layout.
+- **List Mode & Mushaf Refinements**:
+  - Removed extra trailing bottom padding in `QuranListPageWidget` when `targetAyah` is provided, keeping natural page scroll bounds.
+
 ## 1.1.0
 
 - **Ayah List Mode (`isListMode`)**:

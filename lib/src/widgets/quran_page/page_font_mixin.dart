@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../utils/font_loader_service.dart';
 import 'ayah_span_builder.dart';

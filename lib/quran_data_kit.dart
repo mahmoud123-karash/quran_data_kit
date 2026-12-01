@@ -454,7 +454,11 @@ int getHizbNumber(int pageNumber) {
 }
 
 /// Returns the currently active Hizb/quarter label for the top of [pageNumber].
-String getCurrentHizbTextForPage(int pageNumber, {bool isArabic = true}) {
+String getCurrentHizbTextForPage(
+  int pageNumber, {
+  bool isArabic = true,
+  bool showArabicNumber = true,
+}) {
   _validatePage(pageNumber);
   int current = 0;
   for (int i = 0; i < quarters.length; i++) {
@@ -465,14 +469,25 @@ String getCurrentHizbTextForPage(int pageNumber, {bool isArabic = true}) {
       break;
     }
   }
-  return _buildHizbLabel(current + 1, isArabic);
+  return _buildHizbLabel(
+    current + 1,
+    isArabic: isArabic,
+    showArabicNumber: showArabicNumber,
+  );
 }
 
 /// Constructs the Arabic or English hizb label from a 1-based quarter index.
-String _buildHizbLabel(int quarter, bool isArabic) {
+String _buildHizbLabel(
+  int quarter, {
+  bool isArabic = true,
+  bool showArabicNumber = true,
+}) {
   final hizb = ((quarter - 1) ~/ 4) + 1;
   final quarterInHizb = ((quarter - 1) % 4) + 1;
-  final hizbStr = isArabic ? _toArabicNumber(hizb) : hizb.toString();
+  final hizbStr =
+      isArabic
+          ? (showArabicNumber ? _toArabicNumber(hizb) : hizb.toString())
+          : hizb.toString();
 
   if (isArabic) {
     return switch (quarterInHizb) {

@@ -1365,7 +1365,7 @@ void main() {
         QdkFontLoader.debugMarkPagesLoaded([1, 41, 42, 603, 604]);
         addTearDown(QdkFontLoader.debugReset);
 
-        tester.view.physicalSize = const Size(420, 600);
+        tester.view.physicalSize = const Size(420, 300);
         tester.view.devicePixelRatio = 1.0;
         addTearDown(() {
           tester.view.resetPhysicalSize();
