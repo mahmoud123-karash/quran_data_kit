@@ -47,7 +47,7 @@ class SurahHeaderWidget extends StatelessWidget {
     this.darkBannerColor,
     this.lightTextColor,
     this.darkTextColor,
-    this.isDark = false,
+    required this.isDark,
     this.margin,
     this.padding,
   });
@@ -57,12 +57,6 @@ class SurahHeaderWidget extends StatelessWidget {
 
   /// Default banner linework color in dark mode (Muted warm sand-bronze).
   static const Color defaultDarkBannerColor = Color(0xFFA89680);
-
-  /// Default text color in light mode.
-  static const Color defaultLightTextColor = Colors.black;
-
-  /// Default text color in dark mode.
-  static const Color defaultDarkTextColor = Colors.white;
 
   static const String _imagePath = 'assets/surah_banner.png';
 
@@ -80,8 +74,8 @@ class SurahHeaderWidget extends StatelessWidget {
       textColor ??
       color ??
       (isDark
-          ? (darkTextColor ?? defaultDarkTextColor)
-          : (lightTextColor ?? defaultLightTextColor));
+          ? (darkTextColor ?? QuranTextStyles.defaultDarkColor)
+          : (lightTextColor ?? QuranTextStyles.defaultLightColor));
 
   Color? get _effectiveBannerColor =>
       bannerColor ??
@@ -137,6 +131,7 @@ class SurahHeaderWidget extends StatelessWidget {
                       surahNumber: surahNumber,
                       fontSize: fontSize,
                       color: effectiveTextColor,
+                      isDark: isDark,
                     ),
                   ),
                 ),

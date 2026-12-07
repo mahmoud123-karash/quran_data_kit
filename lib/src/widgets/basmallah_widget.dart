@@ -23,8 +23,6 @@ class BasmallahWidget extends StatelessWidget {
                 ? MediaQuery.of(context).size.width
                 : constraints.maxWidth;
 
-        final Color textColor = color ?? (isDark ? Colors.white : Colors.black);
-
         return RepaintBoundary(
           child: Center(
             child: Padding(
@@ -38,7 +36,8 @@ class BasmallahWidget extends StatelessWidget {
                 style: QuranTextStyles.basmallahStyle(
                   fontSize:
                       fontSize ?? (availableWidth * 0.0533).clamp(18.0, 23.0),
-                  color: textColor,
+                  color: color,
+                  isDark: isDark,
                 ),
               ),
             ),

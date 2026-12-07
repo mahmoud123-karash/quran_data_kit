@@ -3,6 +3,13 @@ import 'package:material_ui/material_ui.dart';
 class QuranTextStyles {
   QuranTextStyles._();
 
+  static Color get defaultLightColor => Colors.white;
+
+  static Color get defaultDarkColor => Colors.black;
+
+  static Color defaultTextColor({required bool isDark, Color? color}) =>
+      color ?? (isDark ? defaultLightColor : defaultDarkColor);
+
   static String getQcfFontFamily({
     required int pageNumber,
     required bool isTajweed,
@@ -26,50 +33,57 @@ class QuranTextStyles {
     double fontSize = 23.55,
     double? height,
   }) {
-    final Color defaultSolidColor = isDark ? Colors.white : Colors.black;
-
     return TextStyle(
       fontFamily: getQcfFontFamily(
         pageNumber: pageNumber,
         isTajweed: isTajweed,
         isDark: isDark,
       ),
-      color: color ?? defaultSolidColor,
+      color: defaultTextColor(isDark: isDark, color: color),
       fontSize: fontSize,
       height: height,
     );
   }
 
   static TextStyle hafsStyle({
-    Color? color,
     double fontSize = 23.55,
+    Color? color,
     double? height,
     FontWeight? fontWeight,
+    required bool isDark,
   }) {
     return TextStyle(
       fontFamily: 'hafs',
       package: 'quran_data_kit',
-      color: color,
+      color: defaultTextColor(isDark: isDark, color: color),
       fontSize: fontSize,
       height: height,
       fontWeight: fontWeight,
     );
   }
 
-  static TextStyle surahHeaderStyle({Color? color, double fontSize = 30}) {
+  static TextStyle surahHeaderStyle({
+    double fontSize = 30,
+    Color? color,
+    required bool isDark,
+  }) {
     return TextStyle(
       fontFamily: 'arsura',
       package: 'quran_data_kit',
-      color: color ?? Colors.black,
+      color: defaultTextColor(isDark: isDark, color: color),
       fontSize: fontSize,
     );
   }
 
-  static TextStyle basmallahStyle({Color? color, double fontSize = 30}) {
+  static TextStyle basmallahStyle({
+    double fontSize = 30,
+    Color? color,
+    required bool isDark,
+  }) {
     return TextStyle(
       fontFamily: 'QCF4_BSML',
       package: 'quran_data_kit',
-      color: color ?? Colors.black,
+      color: defaultTextColor(isDark: isDark, color: color),
       fontSize: fontSize,
     );
   }

@@ -670,7 +670,7 @@ class _ListSettingsSheetState extends State<_ListSettingsSheet> {
                 textDirection: TextDirection.rtl,
                 style: QuranTextStyles.hafsStyle(
                   fontSize: _fontSize,
-                  color: widget.isDark ? Colors.white : Colors.black,
+                  isDark: widget.isDark,
                 ),
               ),
             ),
@@ -828,7 +828,7 @@ class _AyahDetailsSheetState extends State<_AyahDetailsSheet> {
                 style: QuranTextStyles.hafsStyle(
                   fontSize: 22,
                   height: 1.8,
-                  color: widget.isDark ? Colors.white : Colors.black,
+                  isDark: widget.isDark,
                 ),
                 textAlign: TextAlign.right,
                 textDirection: TextDirection.rtl,

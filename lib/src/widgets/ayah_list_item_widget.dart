@@ -435,7 +435,7 @@ class _AyahListItemWidgetState extends State<AyahListItemWidget> {
     return QuranTextStyles.hafsStyle(
       fontSize: widget.fontSize,
       height: 1.9,
-      color: widget.isDark ? Colors.white : Colors.black,
+      isDark: widget.isDark,
     );
   }
 

@@ -7,10 +7,12 @@ class SurahTextWidget extends StatelessWidget {
     required this.surahNumber,
     this.fontSize = 30,
     this.color,
+    this.isDark = false,
   });
   final int surahNumber;
   final double fontSize;
   final Color? color;
+  final bool isDark;
 
   @override
   Widget build(BuildContext context) {
@@ -21,6 +23,7 @@ class SurahTextWidget extends StatelessWidget {
         style: QuranTextStyles.surahHeaderStyle(
           fontSize: fontSize,
           color: color,
+          isDark: isDark,
         ),
       ),
     );

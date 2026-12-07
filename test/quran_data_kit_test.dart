@@ -269,7 +269,9 @@ void main() {
       (tester) async {
         await tester.pumpWidget(
           const MaterialApp(
-            home: Scaffold(body: SurahHeaderWidget(surahNumber: 1)),
+            home: Scaffold(
+              body: SurahHeaderWidget(surahNumber: 1, isDark: false),
+            ),
           ),
         );
         expect(find.byType(SurahHeaderWidget), findsOneWidget);

@@ -75,6 +75,7 @@ class _QuranMetadataTabState extends State<QuranMetadataTab> {
               final ayah = _randomVerse!.verseNumber;
               _openAyah(surah, ayah, getPageNumber(surah, ayah));
             },
+            isDark: widget.isDark,
           ),
         const SizedBox(height: 16),
         TextField(
@@ -126,11 +127,13 @@ class _RandomVerseCard extends StatelessWidget {
   final RandomVerse randomVerse;
   final VoidCallback onRefresh;
   final VoidCallback onReadInMushaf;
+  final bool isDark;
 
   const _RandomVerseCard({
     required this.randomVerse,
     required this.onRefresh,
     required this.onReadInMushaf,
+    required this.isDark,
   });
 
   @override
@@ -165,7 +168,7 @@ class _RandomVerseCard extends StatelessWidget {
             Text(
               randomVerse.verse,
               textAlign: TextAlign.right,
-              style: QuranTextStyles.hafsStyle(fontSize: 20),
+              style: QuranTextStyles.hafsStyle(fontSize: 20, isDark: isDark),
             ),
             const SizedBox(height: 8),
             Text(
